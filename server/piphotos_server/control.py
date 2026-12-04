@@ -729,7 +729,7 @@ class ServerController:
             conn.row_factory = sqlite3.Row
             cur = conn.cursor()
             cur.execute("""
-                SELECT f.id, f.relative_path, f.size, f.created_at,
+                SELECT f.id, f.relative_path, f.size, f.uploaded_at AS created_at,
                        u.display_name as user_name, d.name as device_name
                 FROM files f
                 LEFT JOIN users u ON f.user_id = u.id
