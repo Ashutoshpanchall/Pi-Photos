@@ -6,7 +6,6 @@
 
 No cloud account. No subscription. Your photos stay on your phone, and, if you choose, on a Raspberry Pi, PC or Mac in your own home.
 
-[![Android CI](https://github.com/Ashutoshpanchall/Pi-Photos/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Ashutoshpanchall/Pi-Photos/actions/workflows/android-ci.yml)
 ![Android](https://img.shields.io/badge/Android-11%2B%20(API%2030)-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-app-7F52FF?logo=kotlin&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-server-3776AB?logo=python&logoColor=white)
@@ -287,7 +286,7 @@ Pi-Photos/
 │   ├── DEVICE_TEST.md      manual phone-and-node test checklist
 │   └── PERF.md             performance targets and measurements
 ├── scripts/perf/           measurement scripts (adb)
-├── .github/workflows/      CI matrix, binary releases, Android CI
+├── .github/workflows/      Installer smoke checks and release packaging
 └── AGENTS.md               engineering rules for contributors and AI agents
 ```
 
@@ -307,7 +306,7 @@ pip install -e ".[dev]"
 python -m pytest tests -q
 ```
 
-There are 108 Android unit tests and 161 server tests. CI runs the Android tests, the release leak check and the server tests on each push to `main`, `feature/**` and `fix/**`, and on pull requests to `main`.
+The Android and server test suites cover gallery, backup, storage, and packaging behavior. Run the commands above locally before sharing changes.
 
 Conventions:
 
