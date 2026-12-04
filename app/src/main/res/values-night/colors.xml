@@ -56,7 +56,8 @@
     <color name="photo_tile_6">#D97706</color>
     
     <!-- Navigation High Contrast (AMOLED Dark) -->
-    <color name="nav_selected">#6B9CFF</color>
-    <color name="nav_unselected">#A1A1AA</color>
+    <color name="nav_selected">#B4D2FF</color>
+    <color name="nav_unselected">#E3E9F4</color>
+    <color name="section_detail">#B9C4D4</color>
     <color name="nav_indicator">#171717</color>
 </resources>

@@ -7,21 +7,26 @@
     android:background="@color/black">
 
     <!-- Interactive Downward Swipe-to-Dismiss Container (Full Bleed Edge-to-Edge) -->
-    <com.example.piphotos.SwipeDismissContainer
-        android:id="@+id/swipeDismissContainer"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
+    <com.example.piphotos.media.GlassBackdrop
+        android:id="@+id/viewerBackdrop"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
-
-        <!-- Full Gallery Horizontal ViewPager2 (Square media, unclipped, letterboxed in black) -->
-        <androidx.viewpager2.widget.ViewPager2
-            android:id="@+id/viewPager"
+        app:layout_constraintEnd_toEndOf="parent">
+        <com.example.piphotos.SwipeDismissContainer
+            android:id="@+id/swipeDismissContainer"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
-    </com.example.piphotos.SwipeDismissContainer>
+            android:layout_height="match_parent">
+
+            <!-- Full Gallery Horizontal ViewPager2 (Square media, unclipped, letterboxed in black) -->
+            <androidx.viewpager2.widget.ViewPager2
+                android:id="@+id/viewPager"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+        </com.example.piphotos.SwipeDismissContainer>
+    </com.example.piphotos.media.GlassBackdrop>
 
     <!-- Top Action Bar (Apple-style frosted glass with hairline bottom border) -->
     <LinearLayout

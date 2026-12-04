@@ -9,6 +9,7 @@
     <!-- Top Header -->
     <LinearLayout
         android:id="@+id/headerBackup"
+        android:translationZ="1dp"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
@@ -66,7 +67,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Local Storage · Private &amp; Offline"
-                android:textColor="@color/text_secondary"
+                android:textColor="@color/section_detail"
                 android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -74,13 +75,14 @@
 
     <!-- Scrollable Content -->
     <com.example.piphotos.ResponsiveScrollView
+        android:id="@+id/glassScrollContent"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:fillViewport="true"
         android:clipToPadding="false"
         android:paddingBottom="90dp"
         app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/headerBackup">
+        app:layout_constraintTop_toTopOf="parent">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -133,7 +135,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
                         android:text="Your photo library is stored safely and privately on this phone. Automatic cloud and background syncing are currently inactive."
-                        android:textColor="@color/text_secondary"
+                        android:textColor="@color/section_detail"
                         android:textSize="14sp" />
                 </LinearLayout>
             </androidx.cardview.widget.CardView>
@@ -183,7 +185,7 @@
                         android:layout_marginTop="6dp"
                         android:layout_marginBottom="14dp"
                         android:text="Pair your own home storage for automatic backups over an encrypted connection."
-                        android:textColor="@color/text_secondary"
+                        android:textColor="@color/section_detail"
                         android:textSize="13sp" />
 
                     <LinearLayout
@@ -295,7 +297,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
                                 android:text="@string/backup_progress_subtitle"
-                                android:textColor="@color/text_secondary"
+                                android:textColor="@color/section_detail"
                                 android:textSize="13sp" />
 
                             <TextView
@@ -304,7 +306,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
                                 android:text="0 B backed up"
-                                android:textColor="@color/text_tertiary"
+                                android:textColor="@color/section_detail"
                                 android:textSize="12sp" />
 
                             <TextView
@@ -313,7 +315,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
                                 android:text="Last sync: Never"
-                                android:textColor="@color/text_tertiary"
+                                android:textColor="@color/section_detail"
                                 android:textSize="11sp" />
                         </LinearLayout>
                     </RelativeLayout>
@@ -344,7 +346,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="@string/backup_speed"
-                                android:textColor="@color/text_secondary"
+                                android:textColor="@color/section_detail"
                                 android:textSize="13sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
@@ -368,7 +370,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="@string/backup_eta"
-                                android:textColor="@color/text_secondary"
+                                android:textColor="@color/section_detail"
                                 android:textSize="13sp" />
                         </LinearLayout>
                     </RelativeLayout>
@@ -535,7 +537,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
                             android:text="Browse and download backed-up media"
-                            android:textColor="@color/text_secondary"
+                            android:textColor="@color/section_detail"
                             android:textSize="12sp" />
                     </LinearLayout>
 
@@ -562,7 +564,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="BACKUP QUEUE"
-                    android:textColor="@color/text_secondary"
+                    android:textColor="@color/section_detail"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
@@ -601,7 +603,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="FOLDERS ON STORAGE NODE"
-                    android:textColor="@color/text_secondary"
+                    android:textColor="@color/section_detail"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
@@ -633,7 +635,7 @@
                 android:layout_marginTop="24dp"
                 android:layout_marginBottom="10dp"
                 android:text="@string/section_upload_conditions"
-                android:textColor="@color/text_secondary"
+                android:textColor="@color/section_detail"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 

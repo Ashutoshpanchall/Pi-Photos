@@ -5,7 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.piphotos.db.AppDatabase
 import com.example.piphotos.db.FavoriteDao
-import com.example.piphotos.db.FavoriteRecord
+import com.example.piphotos.db.FavoriteEntity
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,12 +38,12 @@ class RoomFavoritesTest {
         assertEquals(0, dao.favoriteCount)
         assertFalse(dao.isFavorite(101L))
 
-        dao.addFavorite(FavoriteRecord(101L, System.currentTimeMillis()))
+        dao.addFavorite(FavoriteEntity(101L, System.currentTimeMillis()))
         assertTrue(dao.isFavorite(101L))
         assertEquals(1, dao.favoriteCount)
         assertEquals(listOf(101L), dao.allFavoriteIds)
 
-        dao.addFavorite(FavoriteRecord(102L, System.currentTimeMillis()))
+        dao.addFavorite(FavoriteEntity(102L, System.currentTimeMillis()))
         assertEquals(2, dao.favoriteCount)
         assertTrue(dao.allFavoriteIds.containsAll(listOf(101L, 102L)))
 

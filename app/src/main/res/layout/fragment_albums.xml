@@ -7,89 +7,62 @@
     android:background="@color/bg_page">
 
     <!-- Top Action Header -->
-    <RelativeLayout
+    <FrameLayout
         android:id="@+id/headerAlbums"
+        android:translationZ="1dp"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingStart="20dp"
-        android:paddingTop="16dp"
-        android:paddingEnd="20dp"
-        android:paddingBottom="8dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
-        <TextView
-            android:id="@+id/titleAlbums"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/albums_title"
-            android:textColor="@color/text_primary"
-            android:textSize="30sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/btnNewAlbum"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_alignParentEnd="true"
-            android:layout_centerVertical="true"
-            android:text="@string/albums_new"
-            android:textColor="@color/primary_blue"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-    </RelativeLayout>
-
-    <!-- Tabs: My Albums | Shared Albums -->
-    <LinearLayout
-        android:id="@+id/tabsAlbums"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp"
-        app:layout_constraintTop_toBottomOf="@id/headerAlbums">
-
-        <!-- My Albums Tab (Active) -->
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="20dp"
+            android:paddingTop="16dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="8dp">
 
             <TextView
-                android:layout_width="wrap_content"
+                android:id="@+id/titleAlbums"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:paddingBottom="8dp"
-                android:text="@string/tab_my_albums"
-                android:textColor="@color/primary_blue"
-                android:textSize="15sp"
+                android:layout_marginEnd="12dp"
+                android:layout_weight="1"
+                android:text="@string/albums_title"
+                android:textColor="@color/text_primary"
+                android:textSize="30sp"
                 android:textStyle="bold" />
 
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="2.5dp"
-                android:background="@color/primary_blue" />
+            <TextView
+                android:id="@+id/btnNewAlbum"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_status_bar"
+                android:gravity="center"
+                android:minHeight="48dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="@string/albums_new"
+                android:textColor="@color/nav_selected"
+                android:textSize="15sp"
+                android:textStyle="bold" />
         </LinearLayout>
-
-
-    </LinearLayout>
-
-    <View
-        android:id="@+id/dividerTabs"
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/divider_subtle"
-        app:layout_constraintTop_toBottomOf="@id/tabsAlbums" />
+    </FrameLayout>
 
     <!-- Scrollable Content (Instant Tap Response) -->
     <com.example.piphotos.ResponsiveScrollView
+        android:id="@+id/glassScrollContent"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:fillViewport="true"
         android:clipToPadding="false"
         android:paddingBottom="90dp"
         app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/dividerTabs">
+        app:layout_constraintTop_toTopOf="parent">
 
         <LinearLayout
             android:layout_width="match_parent"

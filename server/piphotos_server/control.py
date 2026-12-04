@@ -495,8 +495,8 @@ class ServerController:
                             status_code=400,
                         )
 
-                updates = []
-                params_list = []
+                updates: list[str] = []
+                params_list: list[Any] = []
                 if quota_bytes is not None:
                     updates.append("quota_bytes = ?")
                     params_list.append(quota_bytes)
@@ -644,7 +644,7 @@ class ServerController:
             return self._http_request(
                 "PATCH",
                 f"/api/v1/admin/users/{user_id}/devices/{device_id}",
-                data={"role": role},
+                json_body={"role": role},
             )
         else:
             if not self.paths.db_path.is_file():
@@ -826,9 +826,11 @@ class ServerController:
             if not user:
                 raise ControlError(f"User not found: {user_id}", status_code=404)
         else:
-            user = db.get_owner()
+            users = db.list_users()
+            user = next((u for u in users if u.role == "owner" and u.status == "active"), None)
             if not user:
-                users = db.list_users()
+                user = next((u for u in users if u.role == "owner"), None)
+            if not user:
                 if not users:
                     raise ControlError("No users exist in PiPhotos library", status_code=404)
                 user = users[0]

@@ -56,7 +56,8 @@
     <color name="photo_tile_6">#D97706</color>
     
     <!-- Navigation High Contrast (Light) -->
-    <color name="nav_selected">#3362B3</color>
-    <color name="nav_unselected">#77849A</color>
+    <color name="nav_selected">#123C85</color>
+    <color name="nav_unselected">#263448</color>
+    <color name="section_detail">#4C5B70</color>
     <color name="nav_indicator">#E4EDFF</color>
 </resources>

@@ -567,9 +567,12 @@ def cmd_restore(args: argparse.Namespace) -> int:
 
 
 def cmd_app(args: argparse.Namespace) -> int:
-    """Launch the native desktop GUI."""
-    from .gui import launch_gui
-    return launch_gui(data_dir=args.data_dir, start_in_tray=getattr(args, "tray", False))
+    """Launch the native PiPhotos desktop application (WebView2 shell by default)."""
+    if getattr(args, "classic_ui", False):
+        from .gui import launch_gui
+        return launch_gui(data_dir=args.data_dir, start_in_tray=getattr(args, "tray", False))
+    from .desktop_shell import launch_desktop_app
+    return launch_desktop_app(data_dir=args.data_dir, start_in_tray=getattr(args, "tray", False))
 
 
 def cmd_import(args: argparse.Namespace) -> int:
@@ -700,6 +703,7 @@ def build_parser() -> argparse.ArgumentParser:
     # app (desktop GUI)
     p_app = subparsers.add_parser("app", help="Launch native desktop GUI application")
     p_app.add_argument("--tray", action="store_true", help="Start minimized to system tray")
+    p_app.add_argument("--classic-ui", action="store_true", help="Launch legacy CustomTkinter control panel instead of WebView2 shell")
     p_app.add_argument("--data-dir", type=str, default=None, help="Data directory")
 
     # import

@@ -11,6 +11,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import com.example.piphotos.media.LiquidGlass
 import kotlinx.coroutines.launch
 import com.example.piphotos.databinding.FragmentProfileBinding
 import com.example.piphotos.databinding.ItemNodeUserBinding
@@ -33,6 +34,7 @@ class ProfileFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        LiquidGlass.applySection(binding.headerProfile, binding.glassScrollContent)
 
         binding.btnProfileSetupPi.setOnClickListener {
             DevicePairingBottomSheet {
@@ -306,7 +308,7 @@ class ProfileFragment : Fragment() {
     private fun updateThemePills(mode: String) {
         val activeBg = R.drawable.bg_pill_capsule
         val activeText = ContextCompat.getColor(requireContext(), R.color.text_primary)
-        val inactiveText = ContextCompat.getColor(requireContext(), R.color.text_tertiary)
+        val inactiveText = ContextCompat.getColor(requireContext(), R.color.section_detail)
 
         binding.btnThemeLight.background = if (mode == ThemeManager.THEME_LIGHT) ContextCompat.getDrawable(requireContext(), activeBg) else null
         binding.btnThemeLight.setTextColor(if (mode == ThemeManager.THEME_LIGHT) activeText else inactiveText)

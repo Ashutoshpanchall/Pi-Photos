@@ -31,9 +31,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+desktop = [
+    "pywebview>=6.0.0; sys_platform == 'win32'",
+    "pystray>=0.19.5",
+    "pillow>=11.0.0",
+    "pillow-heif>=1.0.0; sys_platform == 'win32' or platform_machine == 'x86_64' or platform_machine == 'aarch64'",
+]
 gui = [
     "customtkinter>=6.0.0",
     "pystray>=0.19.5",
+    "pillow>=11.0.0",
 ]
 
 [project.scripts]
@@ -44,5 +51,8 @@ packages = ["piphotos_server"]
 py-modules = ["main", "auth", "database", "storage", "tls_cert", "discovery", "models"]
 
 [tool.pytest.ini_options]
-addopts = "--basetemp=D:/temp/pytest"
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.pyrefly]
+search-path = ["."]
+project-excludes = ["build", "**/build/**", ".venv", "**/.venv/**", ".pytest_cache", "**/.pytest_cache/**", "dist", "**/dist/**"]

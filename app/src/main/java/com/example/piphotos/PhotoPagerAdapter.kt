@@ -1,16 +1,25 @@
 package com.example.piphotos
 
+import android.app.ActivityManager
+import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewStub
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.media3.common.Player
+import androidx.media3.common.C
+import androidx.media3.common.ColorInfo
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.RecyclerView
@@ -18,9 +27,13 @@ import coil.load
 import coil.request.Disposable
 import coil.size.Scale
 import com.example.piphotos.media.LocalMediaItem
+import com.example.piphotos.media.GlassBackdrop
+import com.example.piphotos.media.LiquidGlass
+import com.example.piphotos.media.LiquidGlassGeometry
 import com.example.piphotos.media.ThumbnailLoader
 import java.util.Locale
 
+@androidx.annotation.OptIn(UnstableApi::class)
 class PhotoPagerAdapter(
     private var items: List<LocalMediaItem>,
     private val onSingleTap: () -> Unit,
@@ -127,7 +140,11 @@ class PhotoPagerAdapter(
     ) : RecyclerView.ViewHolder(itemView) {
         private val zoomImageView: ZoomableImageView = itemView.findViewById(R.id.zoomImageView)
         private val ivVideoPoster: ImageView = itemView.findViewById(R.id.ivVideoPoster)
-        private val playerView: PlayerView = itemView.findViewById(R.id.playerView)
+        private val surfacePlayer: PlayerView = itemView.findViewById(R.id.playerView)
+        private var texturePlayer: PlayerView? = null
+        private var playerView = surfacePlayer
+        private var textureFailed = false
+        private val lowRam = itemView.context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true
         private val videoOverlayContainer: View = itemView.findViewById(R.id.videoOverlayContainer)
         private val videoLoadingSpinner: ProgressBar = itemView.findViewById(R.id.videoLoadingSpinner)
         private val btnCenterPlayPause: FrameLayout = itemView.findViewById(R.id.btnCenterPlayPause)
@@ -156,6 +173,40 @@ class PhotoPagerAdapter(
         }
 
         private val playerListener = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                val player = boundPlayer ?: return
+                val group = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected } ?: return
+                val selected = (0 until group.length).firstOrNull(group::isTrackSelected) ?: return
+                val format = group.getTrackFormat(selected)
+                val useTexture = !textureFailed && LiquidGlassGeometry.canSampleVideo(
+                    Build.VERSION.SDK_INT,
+                    hdr = ColorInfo.isTransferHdr(format.colorInfo) ||
+                        format.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION,
+                    protectedContent = format.drmInitData != null,
+                    lowRam = lowRam,
+                    hardwareAccelerated = itemView.isHardwareAccelerated,
+                )
+                val target = if (useTexture) {
+                    texturePlayer ?: (itemView.findViewById<ViewStub>(R.id.glassPlayerStub).inflate() as PlayerView)
+                        .also { texturePlayer = it }
+                } else {
+                    surfacePlayer
+                }
+                switchVideoSurface(player, target)
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val player = boundPlayer ?: return
+                if (playerView === surfacePlayer) return
+                textureFailed = true
+                switchVideoSurface(player, surfacePlayer)
+                player.prepare()
+            }
+
+            override fun onRenderedFirstFrame() {
+                ivVideoPoster.visibility = View.GONE
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 updatePlayPauseIcon(isPlaying)
                 val player = boundPlayer
@@ -165,7 +216,6 @@ class PhotoPagerAdapter(
                     progressCallback?.invoke(currentMs, totalMs, isPlaying)
                 }
                 if (isPlaying) {
-                    ivVideoPoster.visibility = View.GONE
                     videoLoadingSpinner.visibility = View.GONE
                     handler.post(progressUpdateRunnable)
                 } else {
@@ -198,6 +248,10 @@ class PhotoPagerAdapter(
         }
 
         init {
+            val backdrop = itemView.findViewById<GlassBackdrop>(R.id.pageBackdrop)
+            listOf(btnRewind10, btnCenterPlayPause, btnForward10).forEach { button ->
+                LiquidGlass.apply(button, backdrop, radiusDp = 36f, viewer = true)
+            }
             zoomImageView.onSingleTapListener = { onSingleTap() }
             zoomImageView.onZoomStateChanged = { zoomed ->
                 val pos = bindingAdapterPosition
@@ -332,6 +386,7 @@ class PhotoPagerAdapter(
             if (!item.isVideo || player == null) return
 
             boundPlayer = player
+            textureFailed = false
             progressCallback = callback
             playerView.player = player
             player.addListener(playerListener)
@@ -341,9 +396,17 @@ class PhotoPagerAdapter(
             player.prepare()
             updatePlayPauseIcon(player.isPlaying)
             if (player.isPlaying) {
-                ivVideoPoster.visibility = View.GONE
                 handler.post(progressUpdateRunnable)
             }
+        }
+
+        private fun switchVideoSurface(player: ExoPlayer, target: PlayerView) {
+            val previous = playerView
+            if (previous === target) return
+            playerView = target
+            target.visibility = View.VISIBLE
+            PlayerView.switchTargetView(player, previous, target)
+            previous.visibility = View.GONE
         }
 
         fun unbindPlayer() {
@@ -351,6 +414,11 @@ class PhotoPagerAdapter(
             boundPlayer?.removeListener(playerListener)
             if (playerView.player != null) {
                 playerView.player = null
+            }
+            if (playerView !== surfacePlayer) {
+                playerView.visibility = View.GONE
+                playerView = surfacePlayer
+                surfacePlayer.visibility = if (currentItem?.isVideo == true) View.VISIBLE else View.GONE
             }
             boundPlayer = null
             progressCallback = null

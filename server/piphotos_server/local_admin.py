@@ -78,6 +78,7 @@ def _set_strict_permissions(path: Path) -> None:
                     ["icacls", str(path), "/inheritance:r", "/grant:r", f"{username}:(R,W)"],
                     capture_output=True,
                     check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
         except Exception:
             pass

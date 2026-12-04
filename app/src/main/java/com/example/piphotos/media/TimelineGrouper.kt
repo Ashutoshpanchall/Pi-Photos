@@ -33,7 +33,7 @@ object TimelineGrouper {
     ): List<TimelineRow> {
         if (items.isEmpty()) return emptyList()
 
-        val today = LocalDate.ofInstant(nowInstant, zoneId)
+        val today = nowInstant.atZone(zoneId).toLocalDate()
         val yesterday = today.minusDays(1)
 
         val daySameYearFormatter = DateTimeFormatter.ofPattern("EEE, d MMM", locale)
@@ -49,7 +49,7 @@ object TimelineGrouper {
             TimelineGroupMode.DAY -> {
                 var currentKey: String? = null
                 for (item in sorted) {
-                    val itemDate = LocalDate.ofInstant(Instant.ofEpochMilli(item.effectiveDateMs), zoneId)
+                    val itemDate = Instant.ofEpochMilli(item.effectiveDateMs).atZone(zoneId).toLocalDate()
                     val key = itemDate.toString()
                     if (key != currentKey) {
                         currentKey = key
@@ -67,7 +67,7 @@ object TimelineGrouper {
             TimelineGroupMode.MONTH -> {
                 var currentKey: String? = null
                 for (item in sorted) {
-                    val itemDate = LocalDate.ofInstant(Instant.ofEpochMilli(item.effectiveDateMs), zoneId)
+                    val itemDate = Instant.ofEpochMilli(item.effectiveDateMs).atZone(zoneId).toLocalDate()
                     val key = "${itemDate.year}-${itemDate.monthValue}"
                     if (key != currentKey) {
                         currentKey = key
@@ -84,7 +84,7 @@ object TimelineGrouper {
             TimelineGroupMode.YEAR -> {
                 var currentKey: String? = null
                 for (item in sorted) {
-                    val itemDate = LocalDate.ofInstant(Instant.ofEpochMilli(item.effectiveDateMs), zoneId)
+                    val itemDate = Instant.ofEpochMilli(item.effectiveDateMs).atZone(zoneId).toLocalDate()
                     val key = "${itemDate.year}"
                     if (key != currentKey) {
                         currentKey = key

@@ -10,6 +10,15 @@ app/build/
 .cxx
 .kotlin/
 local.properties
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
 .agents/
 graphify-out/
 .vscode/
@@ -18,6 +27,7 @@ graphify-out/
 data/
 server/data/
 server/.venv/
+server/.pytest-tmp*/
 *.egg-info/
 build/
 dist/

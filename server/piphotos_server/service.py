@@ -258,21 +258,22 @@ def configure_firewall(action: str = "add", port: int = 8443, mdns_port: int = 5
     Action: 'add' or 'remove'
     """
     if sys.platform == "win32":
+        _nw = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         rule_tcp = "PiPhotos Storage Node (TCP 8443)"
         rule_udp = "PiPhotos mDNS Discovery (UDP 5353)"
         if action == "add":
             cmd_tcp = ["netsh", "advfirewall", "firewall", "add", "rule", f"name={rule_tcp}", "dir=in", "action=allow", "protocol=TCP", f"localport={port}"]
             cmd_udp = ["netsh", "advfirewall", "firewall", "add", "rule", f"name={rule_udp}", "dir=in", "action=allow", "protocol=UDP", f"localport={mdns_port}"]
-            res1 = subprocess.run(cmd_tcp, capture_output=True, text=True)
-            res2 = subprocess.run(cmd_udp, capture_output=True, text=True)
+            res1 = subprocess.run(cmd_tcp, capture_output=True, text=True, creationflags=_nw)
+            res2 = subprocess.run(cmd_udp, capture_output=True, text=True, creationflags=_nw)
             if res1.returncode == 0 and res2.returncode == 0:
                 return True, "Windows Firewall rules added for TCP 8443 and UDP 5353."
             return False, f"Failed to add Windows Firewall rules: {res1.stderr or res2.stderr or res1.stdout or 'Access denied (run as Administrator)'}"
         else:
             cmd_tcp = ["netsh", "advfirewall", "firewall", "delete", "rule", f"name={rule_tcp}"]
             cmd_udp = ["netsh", "advfirewall", "firewall", "delete", "rule", f"name={rule_udp}"]
-            subprocess.run(cmd_tcp, capture_output=True, text=True)
-            subprocess.run(cmd_udp, capture_output=True, text=True)
+            subprocess.run(cmd_tcp, capture_output=True, text=True, creationflags=_nw)
+            subprocess.run(cmd_udp, capture_output=True, text=True, creationflags=_nw)
             return True, "Windows Firewall rules removed."
 
     elif sys.platform == "linux":
@@ -346,7 +347,7 @@ def install_service(paths: ServerPaths, is_system: bool = False, no_firewall: bo
         xml_path.write_text(xml_content, encoding="utf-16")
 
         cmd = ["schtasks", "/Create", "/TN", TASK_NAME, "/XML", str(xml_path), "/F"]
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        res = subprocess.run(cmd, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             xml_path.unlink()
         except Exception:
@@ -409,7 +410,7 @@ def uninstall_service(paths: ServerPaths, is_system: bool = False, no_firewall: 
 
     if sys.platform == "win32":
         cmd = ["schtasks", "/Delete", "/TN", TASK_NAME, "/F"]
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        res = subprocess.run(cmd, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if res.returncode == 0:
             return True, f"Windows Scheduled Task '{TASK_NAME}' removed."
         return False, f"Failed to delete Scheduled Task: {res.stderr or res.stdout}"
@@ -443,7 +444,7 @@ def uninstall_service(paths: ServerPaths, is_system: bool = False, no_firewall: 
 def start_service(is_system: bool = False) -> tuple[bool, str]:
     """Start the registered background service."""
     if sys.platform == "win32":
-        res = subprocess.run(["schtasks", "/Run", "/TN", TASK_NAME], capture_output=True, text=True)
+        res = subprocess.run(["schtasks", "/Run", "/TN", TASK_NAME], capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if res.returncode == 0:
             return True, f"Scheduled task '{TASK_NAME}' triggered."
         return False, f"Failed to start task: {res.stderr or res.stdout}"
@@ -462,7 +463,7 @@ def start_service(is_system: bool = False) -> tuple[bool, str]:
 def stop_service(is_system: bool = False) -> tuple[bool, str]:
     """Stop the registered background service."""
     if sys.platform == "win32":
-        res = subprocess.run(["schtasks", "/End", "/TN", TASK_NAME], capture_output=True, text=True)
+        res = subprocess.run(["schtasks", "/End", "/TN", TASK_NAME], capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return True, "Scheduled task ended."
     elif sys.platform == "linux":
         cmd = ["systemctl", "stop", SYSTEMD_NAME] if is_system else ["systemctl", "--user", "stop", SYSTEMD_NAME]

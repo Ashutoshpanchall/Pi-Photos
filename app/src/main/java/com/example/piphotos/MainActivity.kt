@@ -11,6 +11,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.example.piphotos.databinding.ActivityMainBinding
+import com.example.piphotos.media.GlassStyle
+import com.example.piphotos.media.LiquidGlass
 import com.example.piphotos.media.LocalMediaIndex
 import com.example.piphotos.perf.JankTracker
 import kotlinx.coroutines.launch
@@ -21,6 +23,7 @@ class MainActivity : AppCompatActivity(), WelcomeFragment.Listener {
     private var currentTabId = R.id.navigation_photos
 
     private var activeFragment: Fragment? = null
+    private var statusInset = 0
 
     private lateinit var timelineFragment: Fragment
     private lateinit var albumsFragment: Fragment
@@ -34,11 +37,17 @@ class MainActivity : AppCompatActivity(), WelcomeFragment.Listener {
         window.setBackgroundDrawableResource(R.color.bg_page)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        LiquidGlass.apply(binding.bottomNavigation, binding.fragmentContainer, radiusDp = 27f, style = GlassStyle.NAVIGATION)
+        LiquidGlass.apply(binding.navigationRail, style = GlassStyle.NAVIGATION)
+        binding.bottomNavigation.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateNavigationOverlap()
+        }
 
         JankTracker.getInstance()?.track(this)
 
         // LAYER 1: Synchronous initial status bar inset on fragment container
         val initialStatusHeight = WindowInsetsHelper.getStatusBarHeight(this)
+        statusInset = initialStatusHeight
         binding.fragmentContainer.setPadding(0, initialStatusHeight, 0, 0)
 
         // LAYER 2: Reactive WindowInsets listener for dynamic display cutouts & navigation bar
@@ -54,7 +63,8 @@ class MainActivity : AppCompatActivity(), WelcomeFragment.Listener {
 
             val leftInset = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()).left
 
-            binding.fragmentContainer.setPadding(0, effectiveStatusBarTop, 0, 0)
+            statusInset = effectiveStatusBarTop
+            updateContentStatusInset()
             binding.bottomNavigation.setPadding(0, 0, 0, effectiveNavBarBottom)
             binding.navigationRail.setPadding(leftInset, effectiveStatusBarTop, 0, effectiveNavBarBottom)
             insets
@@ -154,6 +164,8 @@ class MainActivity : AppCompatActivity(), WelcomeFragment.Listener {
             tx.show(target)
         }
         tx.commitNow()
+        updateContentStatusInset()
+        updateNavigationOverlap()
     }
 
     private fun setupBackNavigation() {
@@ -240,8 +252,28 @@ class MainActivity : AppCompatActivity(), WelcomeFragment.Listener {
         } else {
             tx.show(target)
         }
-        tx.commitAllowingStateLoss()
+        tx.runOnCommit { updateNavigationOverlap() }.commitAllowingStateLoss()
         activeFragment = target
+    }
+
+    private fun updateNavigationOverlap() {
+        val inset = binding.bottomNavigation.takeIf { it.visibility == View.VISIBLE }?.height ?: 0
+        val fragment = activeFragment
+        if (fragment is TimelineFragment) {
+            fragment.setNavigationOverlap(inset)
+        } else {
+            val content = fragment?.view?.findViewById<View>(R.id.glassScrollContent) ?: return
+            if (content.paddingBottom != inset) {
+                content.setPadding(content.paddingLeft, content.paddingTop, content.paddingRight, inset)
+            }
+        }
+    }
+
+    private fun updateContentStatusInset() {
+        val top = if (activeFragment == null) statusInset else 0
+        if (binding.fragmentContainer.paddingTop != top) {
+            binding.fragmentContainer.setPadding(0, top, 0, 0)
+        }
     }
 
     companion object {

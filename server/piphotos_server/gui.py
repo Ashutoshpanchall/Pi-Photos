@@ -21,12 +21,12 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, cast
 
 try:
     import customtkinter as ctk  # type: ignore
 except ImportError:
-    ctk = None
+    ctk = cast(Any, None)
 
 from .control import ServerController, ControlError
 from .paths import ServerPaths, resolve_paths
@@ -55,13 +55,14 @@ def format_bytes(bytes_val: int) -> str:
     """Format bytes into human-readable string (e.g. 79 GB)."""
     if bytes_val < 0:
         return "0 B"
+    val = float(bytes_val)
     for unit in ["B", "KB", "MB", "GB", "TB"]:
-        if bytes_val < 1024.0 or unit == "TB":
+        if val < 1024.0 or unit == "TB":
             if unit in ("B", "KB"):
-                return f"{int(bytes_val)} {unit}"
-            return f"{bytes_val:.1f} {unit}".replace(".0 ", " ")
-        bytes_val /= 1024.0
-    return f"{bytes_val:.1f} PB"
+                return f"{int(val)} {unit}"
+            return f"{val:.1f} {unit}".replace(".0 ", " ")
+        val /= 1024.0
+    return f"{val:.1f} PB"
 
 
 class PiPhotosApp:
@@ -1042,7 +1043,8 @@ class PiPhotosApp:
         if not val:
             return
         try:
-            self.ctrl.set_allocation(val, force=False)
+            from .cli import parse_size_to_bytes
+            self.ctrl.set_storage_capacity(parse_size_to_bytes(val), force=False)
             self._refresh_status_view()
         except ControlError as ex:
             logger.error("Failed to set allocation: %s", ex)

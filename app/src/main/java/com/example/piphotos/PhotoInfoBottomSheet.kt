@@ -11,6 +11,7 @@ import com.example.piphotos.media.LocalMediaIndex
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.example.piphotos.media.LiquidGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -34,6 +35,7 @@ class PhotoInfoBottomSheet : BottomSheetDialogFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        LiquidGlass.apply(view)
         val mediaId = arguments?.getLong(ARG_MEDIA_ID, -1L) ?: -1L
         val fallbackTitle = arguments?.getString(ARG_TITLE) ?: "--"
         val fallbackDate = arguments?.getString(ARG_DATE) ?: "--"

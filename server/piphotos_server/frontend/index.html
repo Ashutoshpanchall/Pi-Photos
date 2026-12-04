@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PiPhotos — Personal Photo Vault</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Left Navigation Rail -->
+    <aside class="sidebar" id="sidebar" aria-label="Primary Navigation">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="4" width="18" height="16" rx="3" />
+            <circle cx="9" cy="10" r="2" />
+            <path d="M4 17l5-5 4 4 3-3 4 4" />
+          </svg>
+        </div>
+        <div class="brand-meta">
+          <strong id="brand-server-name">PiPhotos</strong>
+          <span id="brand-status-pill" class="status-pill status-stopped">Starting…</span>
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-label">Library</div>
+        <button class="nav-btn active" data-view="photos">
+          <span>Photos</span><span class="nav-badge" id="badge-all">0</span>
+        </button>
+        <button class="nav-btn" data-view="videos">
+          <span>Videos</span><span class="nav-badge" id="badge-videos">0</span>
+        </button>
+        <button class="nav-btn" data-view="favorites">
+          <span>Favourites</span><span class="nav-badge" id="badge-favorites">0</span>
+        </button>
+        <button class="nav-btn" data-view="albums">
+          <span>Albums</span><span class="nav-badge" id="badge-albums">0</span>
+        </button>
+        <button class="nav-btn" data-view="bin">
+          <span>Server Bin</span><span class="nav-badge" id="badge-bin">0</span>
+        </button>
+      </div>
+
+      <div class="nav-group" id="owner-nav-group">
+        <div class="nav-label">Server Control</div>
+        <button class="nav-btn" data-view="overview"><span>Overview</span></button>
+        <button class="nav-btn" data-view="pair"><span>Pair Phone</span></button>
+        <button class="nav-btn" data-view="storage"><span>Storage</span></button>
+        <button class="nav-btn" data-view="users"><span>Users &amp; Roles</span></button>
+        <button class="nav-btn" data-view="devices"><span>Devices</span></button>
+        <button class="nav-btn" data-view="activity"><span>Activity</span></button>
+        <button class="nav-btn" data-view="settings"><span>Settings</span></button>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="session-card">
+          <div class="session-user" id="session-user-label">Signed out</div>
+          <div class="session-role" id="session-role-label">—</div>
+        </div>
+        <div class="footer-actions">
+          <button class="btn btn-subtle btn-sm" id="btn-theme-toggle" title="Switch Light / Dark theme">Theme</button>
+          <button class="btn btn-subtle btn-sm" id="btn-signout">Sign Out</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-pane" id="main-pane">
+      <header class="topbar" id="topbar">
+        <div class="topbar-title-area">
+          <h1 id="view-title">Photos</h1>
+          <p id="view-subtitle" class="muted">Server-backed personal photo &amp; video library</p>
+        </div>
+        <div class="topbar-actions" id="topbar-actions"></div>
+      </header>
+
+      <div id="mount-warning-banner" class="alert-banner hidden"></div>
+      <div id="view-container" class="view-container"></div>
+    </main>
+  </div>
+
+  <!-- Lightbox Photo & Video Viewer -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Media Viewer">
+    <div class="lightbox-backdrop" id="lightbox-backdrop"></div>
+    <div class="lightbox-shell">
+      <div class="lightbox-toolbar">
+        <div id="lb-title" class="lb-title"></div>
+        <div class="lb-actions">
+          <button class="btn btn-subtle btn-sm" id="lb-fav-btn">Favourite</button>
+          <button class="btn btn-subtle btn-sm" id="lb-album-btn">Add to Album</button>
+          <button class="btn btn-subtle btn-sm" id="lb-download-btn">Download</button>
+          <button class="btn btn-danger btn-sm" id="lb-bin-btn">Move to Server Bin</button>
+          <button class="btn btn-primary btn-sm" id="lb-close-btn">Close (Esc)</button>
+        </div>
+      </div>
+      <div class="lightbox-body">
+        <button class="lb-nav lb-prev" id="lb-prev-btn" aria-label="Previous item">&#8249;</button>
+        <div class="lb-stage" id="lb-stage"></div>
+        <button class="lb-nav lb-next" id="lb-next-btn" aria-label="Next item">&#8250;</button>
+        <aside class="lb-info" id="lb-info"></aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- Setup Wizard / Auth / Action Modal Host -->
+  <div id="modal-root" class="modal-root hidden" role="dialog" aria-modal="true"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <script src="/assets/app.js"></script>
+  <script src="/assets/app-recovery.js"></script>
+</body>
+</html>

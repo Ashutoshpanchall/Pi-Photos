@@ -150,6 +150,27 @@ class PairingManager:
             self._code = None
             self._failed_attempts = 0
 
+    def get_status(self) -> dict[str, object]:
+        """Read-only snapshot of current pairing state without opening or mutating it."""
+        with self._lock:
+            now = time.time()
+            remaining = max(0, int(self._expires_at - now)) if self._code is not None else 0
+            active = (
+                self._enabled
+                and self._code is not None
+                and now < self._expires_at
+                and self._failed_attempts < self.MAX_FAILED_ATTEMPTS
+            )
+            return {
+                "active": active,
+                "code": str(self._code) if active and self._code is not None else None,
+                "remaining_seconds": remaining if active else 0,
+                "expires_at": self._expires_at if active else 0.0,
+                "failed_attempts": self._failed_attempts,
+                "max_failed_attempts": self.MAX_FAILED_ATTEMPTS,
+                "enabled": self._enabled,
+            }
+
     def set_enabled(self, enabled: bool) -> None:
         with self._lock:
             self._enabled = enabled

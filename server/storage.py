@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import json
 import os
 import re
 import shutil
+import time
 import unicodedata
+import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 
 # Characters illegal on Windows (and generally unsafe in paths)
@@ -91,28 +95,174 @@ class StorageManager:
     """
 
     MOUNT_MARKER_FILENAME = ".piphotos-storage"
+    _LEGACY_MARKER_PREFIX = "PiPhotos storage root"
 
-    def __init__(self, root: str | Path, ensure_marker: bool = False) -> None:
+    def __init__(self, root: str | Path, ensure_marker: bool = False, allow_missing: bool = False) -> None:
         self._root = Path(root)
-        self._root.mkdir(parents=True, exist_ok=True)
-        if ensure_marker:
+        if not allow_missing:
+            self._root.mkdir(parents=True, exist_ok=True)
+        if ensure_marker and (not allow_missing or self._root.is_dir()):
             self.ensure_mount_marker()
 
-    def ensure_mount_marker(self) -> None:
-        """Create the storage mount marker file to detect unmounted drives."""
+    def read_mount_marker(self) -> Optional[dict[str, Any]]:
+        """Read `.piphotos-storage` metadata, supporting both v2 JSON and v1 legacy text markers."""
         marker = self._root / self.MOUNT_MARKER_FILENAME
         if not marker.is_file():
+            return None
+        try:
+            raw = marker.read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+        if not raw:
+            return None
+        if raw.startswith("{"):
             try:
-                marker.write_text("PiPhotos storage root\n", encoding="utf-8")
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict) and parsed.get("magic") == "piphotos-storage":
+                    return parsed
             except Exception:
-                pass
+                return None
+            return None
+        if raw.startswith(self._LEGACY_MARKER_PREFIX):
+            return {"magic": "piphotos-storage", "version": 1, "storage_id": None}
+        return None
 
-    def is_mounted(self) -> bool:
-        """Return True if storage directory is mounted and accessible."""
+    def get_storage_id(self) -> Optional[str]:
+        meta = self.read_mount_marker()
+        if not meta:
+            return None
+        sid = meta.get("storage_id")
+        return str(sid) if sid else None
+
+    def ensure_mount_marker(self, *, force_new_id: bool = False) -> str:
+        """Create or preserve `.piphotos-storage` mount marker and return its storage_id."""
+        marker = self._root / self.MOUNT_MARKER_FILENAME
+        existing = self.read_mount_marker()
+        if existing and existing.get("storage_id") and not force_new_id:
+            return str(existing["storage_id"])
+
+        storage_id = str(uuid.uuid4())
+        payload = {
+            "magic": "piphotos-storage",
+            "version": 2,
+            "storage_id": storage_id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            self._root.mkdir(parents=True, exist_ok=True)
+            marker.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+        return storage_id
+
+    def is_mounted(self, expected_storage_id: Optional[str] = None) -> bool:
+        """Return True if storage root is accessible with a valid matching mount marker."""
         if not self._root.is_dir():
             return False
-        marker = self._root / self.MOUNT_MARKER_FILENAME
-        return marker.is_file()
+        meta = self.read_mount_marker()
+        if meta is None:
+            return False
+        if expected_storage_id:
+            actual_sid = meta.get("storage_id")
+            if actual_sid and str(actual_sid) != expected_storage_id:
+                return False
+        return True
+
+    def inspect_mount_health(
+        self,
+        *,
+        expected_storage_id: Optional[str] = None,
+        check_writable: bool = False,
+    ) -> dict[str, Any]:
+        """Inspect volume existence, marker validity, drive identity match, writability, and `.part` bytes."""
+        exists = self._root.is_dir()
+        marker_file = (self._root / self.MOUNT_MARKER_FILENAME).is_file() if exists else False
+        meta = self.read_mount_marker() if exists else None
+        actual_sid = str(meta["storage_id"]) if (meta and meta.get("storage_id")) else None
+        volume_mismatch = bool(expected_storage_id and actual_sid and actual_sid != expected_storage_id)
+
+        writable: Optional[bool] = None
+        write_error: Optional[str] = None
+        if check_writable and exists:
+            probe = self._root / f".piphotos_ro_probe_{os.getpid()}_{uuid.uuid4().hex[:6]}"
+            try:
+                probe.write_text("ok", encoding="utf-8")
+                probe.unlink(missing_ok=True)
+                writable = True
+            except OSError as exc:
+                writable = False
+                write_error = str(exc)
+                try:
+                    probe.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+        part_bytes = 0
+        part_count = 0
+        parts_root = self._root / "parts"
+        if exists and parts_root.is_dir():
+            try:
+                for p in parts_root.rglob("*.part"):
+                    if p.is_file():
+                        part_count += 1
+                        part_bytes += int(p.stat().st_size)
+            except OSError:
+                pass
+
+        mounted = bool(exists and meta is not None and not volume_mismatch and (writable is not False))
+        return {
+            "path": str(self._root),
+            "exists": exists,
+            "marker_present": marker_file,
+            "marker_valid": meta is not None,
+            "storage_id": actual_sid,
+            "expected_storage_id": expected_storage_id,
+            "volume_mismatch": volume_mismatch,
+            "writable": writable,
+            "write_error": write_error,
+            "mounted": mounted,
+            "part_count": part_count,
+            "part_bytes": part_bytes,
+        }
+
+    def cleanup_stale_partials(
+        self,
+        *,
+        max_age_seconds: float = 86400.0,
+        active_keys: Optional[set[tuple[str, str]]] = None,
+    ) -> dict[str, Any]:
+        """Remove abandoned `.part` upload files older than `max_age_seconds`."""
+        parts_root = self._root / "parts"
+        if not parts_root.is_dir():
+            return {"removed_count": 0, "reclaimed_bytes": 0, "removed_hashes": []}
+        now = time.time()
+        removed_count = 0
+        reclaimed_bytes = 0
+        removed_hashes: list[str] = []
+        active_shas = {sha for _, sha in (active_keys or set())}
+
+        for part_file in list(parts_root.rglob("*.part")):
+            if not part_file.is_file():
+                continue
+            sha = part_file.stem
+            if sha in active_shas:
+                continue
+            try:
+                st = part_file.stat()
+                if max_age_seconds > 0 and (now - st.st_mtime) < max_age_seconds:
+                    continue
+                sz = int(st.st_size)
+                part_file.unlink(missing_ok=True)
+                removed_count += 1
+                reclaimed_bytes += sz
+                removed_hashes.append(sha)
+            except OSError:
+                continue
+        return {
+            "removed_count": removed_count,
+            "reclaimed_bytes": reclaimed_bytes,
+            "removed_hashes": removed_hashes,
+        }
 
     @property
     def root(self) -> Path:

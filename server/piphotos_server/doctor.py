@@ -13,7 +13,7 @@ import sys
 import time
 from dataclasses import dataclass, asdict
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, cast
 
 from .paths import ServerPaths, resolve_paths
 from tls_cert import get_local_ipv4_addresses, get_cert_fingerprint
@@ -251,7 +251,8 @@ class ServerDoctor:
                 cert_bytes = self.paths.cert_path.read_bytes()
                 cert = x509.load_pem_x509_certificate(cert_bytes)
                 ext = cert.extensions.get_extension_for_oid(x509.oid.ExtensionOID.SUBJECT_ALTERNATIVE_NAME)
-                san_names = [str(x.value) for x in ext.value]
+                san_ext = cast(x509.SubjectAlternativeName, ext.value)
+                san_names = [str(x.value) for x in san_ext]
             except Exception:
                 pass
 
@@ -374,10 +375,12 @@ class ServerDoctor:
         """Inspect OS firewall rules for TCP <port> and UDP 5353."""
         port = self._get_configured_port()
         if sys.platform == "win32":
+            _nw = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             res_tcp = subprocess.run(
                 ["netsh", "advfirewall", "firewall", "show", "rule", f"name=PiPhotos Storage Node (TCP {port})"],
                 capture_output=True,
                 text=True,
+                creationflags=_nw,
             )
             has_tcp = res_tcp.returncode == 0 and "PiPhotos" in res_tcp.stdout
 
@@ -427,7 +430,12 @@ class ServerDoctor:
     def check_service_status(self) -> None:
         """Check whether auto-start background service is installed and running."""
         if sys.platform == "win32":
-            res = subprocess.run(["schtasks", "/Query", "/TN", "PiPhotos Server"], capture_output=True, text=True)
+            res = subprocess.run(
+                ["schtasks", "/Query", "/TN", "PiPhotos Server"],
+                capture_output=True,
+                text=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
             if res.returncode == 0:
                 is_running = "Running" in res.stdout
                 self.results.append(CheckResult(
@@ -479,19 +487,19 @@ class ServerDoctor:
         """Perform mDNS self-discovery test if zeroconf is available."""
         zc = None
         try:
-            from zeroconf import Zeroconf, ServiceBrowser  # type: ignore
+            from zeroconf import Zeroconf, ServiceBrowser, ServiceListener  # type: ignore
 
             zc = Zeroconf()
             discovered = []
 
-            class Listener:
-                def add_service(self, zc_inst, type_, name):
+            class Listener(ServiceListener):
+                def add_service(self, zc: Zeroconf, type_: str, name: str) -> None:
                     discovered.append(name)
 
-                def remove_service(self, zc_inst, type_, name):
+                def remove_service(self, zc: Zeroconf, type_: str, name: str) -> None:
                     pass
 
-                def update_service(self, zc_inst, type_, name):
+                def update_service(self, zc: Zeroconf, type_: str, name: str) -> None:
                     pass
 
             browser = ServiceBrowser(zc, "_piphotos._tcp.local.", Listener())
@@ -544,7 +552,12 @@ class ServerDoctor:
         """Check laptop standby/sleep settings (sleeping computers drop off the network)."""
         if sys.platform == "win32":
             try:
-                res = subprocess.run(["powercfg", "/q"], capture_output=True, text=True)
+                res = subprocess.run(
+                    ["powercfg", "/q"],
+                    capture_output=True,
+                    text=True,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
                 # Look specifically for Current AC Power Setting Index under STANDBYIDLE
                 # Format: Current AC Power Setting Index: 0x00000000 (0 means never sleep)
                 match = re.search(r"STANDBYIDLE.*?Current AC Power Setting Index:\s*(0x[0-9a-fA-F]+)", res.stdout, re.DOTALL)

@@ -36,6 +36,7 @@ import com.example.piphotos.sync.SyncNodePreferences
 import com.example.piphotos.sync.SyncRepository
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import com.example.piphotos.media.LiquidGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -96,6 +97,7 @@ class BackupFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        LiquidGlass.applySection(binding.headerBackup, binding.glassScrollContent)
 
         val context = requireContext()
         connectionMonitor = ConnectionStateMonitor(context)

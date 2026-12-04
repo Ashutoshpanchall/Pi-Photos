@@ -23,9 +23,10 @@ No cloud account. No subscription. Your photos stay on your phone, and, if you c
 - [Features](#features)
 - [How it works](#how-it-works)
 - [Getting started](#getting-started)
-  - [1. Build and install the app](#1-build-and-install-the-app)
-  - [2. Run the storage node](#2-run-the-storage-node)
-  - [3. Pair your phone](#3-pair-your-phone)
+  - [Windows development setup](#windows-development-setup)
+  - [Build and install the Android app](#build-and-install-the-android-app)
+  - [Run the storage node](#run-the-storage-node)
+  - [Pair your phone](#pair-your-phone)
 - [Configuration](#configuration)
 - [Security and privacy](#security-and-privacy)
 - [Multiple users](#multiple-users)
@@ -56,14 +57,17 @@ PiPhotos is **pre-release software**, built and maintained by one developer.
 | Area | State |
 |---|---|
 | Gallery: timeline, viewer, video, albums, favourites, Bin | Implemented |
-| Backup to your own node: discovery, pairing, resumable uploads | Implemented, unit-tested |
-| Several users on one node, quotas, invites | Implemented, unit-tested |
-| One-command server installer (Windows, macOS, Linux, Pi) | Implemented ([docs/SERVER_SETUP.md](docs/SERVER_SETUP.md)) |
-| Performance tooling | Added; measured results are pending (see [`docs/PERF.md`](docs/PERF.md)) |
-| End-to-end test on a real phone against a real Raspberry Pi | **Not done yet** (see [`docs/DEVICE_TEST.md`](docs/DEVICE_TEST.md)) |
-| Encryption at rest | Not implemented |
+| Background-aware Liquid Glass effects in the Android gallery and viewer | Implemented with API-appropriate rendering and contrast-preserving fallbacks |
+| Backup to your own node: discovery, pairing, resumable uploads | Implemented and covered by automated tests |
+| Multi-user node, quotas, invites, and role-based access | Implemented and covered by automated tests |
+| Windows desktop server app: setup, local gallery, import/export, recovery, tray and autostart | Implemented and locally verified |
+| Windows installer packaging | Implemented and locally built; release distribution is pending |
+| Linux, macOS, and Raspberry Pi server setup | Available; see [`docs/SERVER_SETUP.md`](docs/SERVER_SETUP.md) |
+| End-to-end checks on a real phone and Raspberry Pi | **Pending** (see [`docs/DEVICE_TEST.md`](docs/DEVICE_TEST.md)) |
+| Measured performance results | **Pending** (see [`docs/PERF.md`](docs/PERF.md)) |
+| Encryption at rest and hardware-backed phone token storage | Not implemented |
 
-Please treat it as a project to try, not yet as the only copy of your memories. **Keep your own backups.**
+PiPhotos is pre-release software. Keep another backup of important photos while testing it.
 
 ## Features
 
@@ -85,6 +89,7 @@ Please treat it as a project to try, not yet as the only copy of your memories. 
 - **Backup conditions.** Wi-Fi only, charging only, include videos, and a choice of which folders to back up.
 - **Foreground service** for long backups, with a notification.
 - **Browse what is on the node.** Per-device folder counts and sizes, and a file list you can download from.
+- **Liquid Glass interface.** Background-aware, lightweight glass treatments for navigation and viewer controls, with contrast-preserving fallbacks by Android version.
 
 ### Storage node
 
@@ -94,6 +99,7 @@ Please treat it as a project to try, not yet as the only copy of your memories. 
 - Per-user quotas with warnings at 80% and 90%, a hard stop at 100%, and a reserved share of the disk that is never used.
 - SQLite in WAL mode; hashing and file work run off the event loop.
 - One-command setup, automated background service (systemd, launchd, Scheduled Tasks), and firewall configuration.
+- Windows desktop control center with a first-run setup wizard, local WebView2 photo gallery, storage inspection, import/export and recovery tools.
 
 ## How it works
 
@@ -133,48 +139,54 @@ The full wire format is in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 
 ## Getting started
 
-### 1. Build and install the app
+### Windows development setup
 
-Requirements: Android Studio (recent stable release) with JDK 21, and an Android 11+ phone or emulator.
+Requirements:
 
-```bash
-git clone https://github.com/Ashutoshpanchall/Pi-Photos.git
-cd Pi-Photos
-./gradlew installDebug        # Windows: .\gradlew.bat installDebug
-```
+- Windows 10 or 11, 64-bit.
+- Python 3.12 recommended for the server (Python 3.10–3.14 is supported).
+- Microsoft Edge WebView2 Runtime for the desktop window.
+- Android Studio and JDK 21 if you also want to build the phone app.
 
-Or open the folder in Android Studio and press **Run**. Grant the photo and video permission when asked.
-
-### 2. Run the storage node
-
-You only need this if you want backup. The gallery works without it.
-
-> For one-command setup (macOS, Linux, Windows, Raspberry Pi), background services, and self-checks, see [docs/SERVER_SETUP.md](docs/SERVER_SETUP.md).
-
-Requirements: Python 3 (developed and tested with 3.10+) and a machine on the same Wi-Fi network as your phone.
-
-**Linux, macOS:**
-
-```bash
-cd server
-./run.sh
-```
-
-**Windows (PowerShell):**
+Open this project folder in PowerShell. To run the Windows desktop server app from source:
 
 ```powershell
-cd server
+Set-Location .\server
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[desktop]"
+python -m piphotos_desktop_entry app
+```
+
+The first launch opens the setup wizard. It creates the server configuration, certificate, and database in the Windows application data folder; select a photo storage folder in the wizard. The desktop app includes the local control center and gallery. Keep the computer awake and on the same network as the phone during backup.
+
+To run the headless storage server instead:
+
+```powershell
+Set-Location .\server
 .\run.ps1
 ```
 
-The script creates a virtual environment, installs dependencies and starts the server. On startup it prints:
+See [`docs/SERVER_SETUP.md`](docs/SERVER_SETUP.md) for server setup, pairing, background service, and troubleshooting details.
 
-- the server address (for example `https://192.168.1.42:8443`),
-- the TLS certificate fingerprint,
-- a **6-digit pairing code** (valid for 10 minutes), and
-- a QR code.
+### Build and install the Android app
 
-### 3. Pair your phone
+Requirements: Android Studio (recent stable release) with JDK 21, and an Android 11+ phone or emulator. Open this project folder in Android Studio, wait for Gradle sync, then select **Run**. From PowerShell, you can also run:
+
+```powershell
+.\gradlew.bat installDebug
+```
+
+Grant the requested photo and video access when prompted. The gallery works without a storage node.
+
+### Run the storage node
+
+For Linux, macOS, Windows, Raspberry Pi installation, service setup, and self-checks, see [`docs/SERVER_SETUP.md`](docs/SERVER_SETUP.md). Linux and macOS source runs use `server/run.sh`; Windows uses `server/run.ps1`.
+
+When the server starts, it displays its network address, TLS certificate fingerprint, a short-lived pairing code, and a QR code.
+
+### Pair your phone
 
 1. Make sure the phone and the node are on the **same Wi-Fi network**. Guest networks often block device-to-device traffic.
 2. In the app, open **Backup**, then **Set up**.
@@ -294,20 +306,18 @@ Pi-Photos/
 ## Development
 
 ```bash
-# Android unit tests
+# Android checks (PowerShell: use .\gradlew.bat)
 ./gradlew testDebugUnitTest
-
-# Release build and the "no demo data in release" check
 ./gradlew assembleRelease verifyReleaseNoLeaks
+```
 
-# Server tests
-cd server
-python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
+```powershell
+Set-Location .\server
+.\.venv\Scripts\Activate.ps1
 python -m pytest tests -q
 ```
 
-There are 108 Android unit tests and 161 server tests. CI runs the Android tests, the release leak check and the server tests on each push to `main`, `feature/**` and `fix/**`, and on pull requests to `main`.
+The Android and server test suites cover gallery, backup, storage, Windows setup, desktop gallery, recovery, and packaging behavior. CI runs Android unit tests, release leak checks, and server tests. Interactive Android and Windows UI behavior still needs manual device evaluation.
 
 Conventions:
 
@@ -337,26 +347,28 @@ Before trusting a build, run the manual checklist in [`docs/DEVICE_TEST.md`](doc
 - [x] Gallery: timeline, viewer, video, albums, favourites, Bin
 - [x] Backup engine: discovery, pairing, resumable uploads, honest status and errors
 - [x] Multi-user storage node with quotas and invites
-- [x] One-command installer for Windows, macOS, Linux and Raspberry Pi ([`docs/SERVER_SETUP.md`](docs/SERVER_SETUP.md))
+- [x] Windows desktop server app, first-run setup, local gallery, import/export, and recovery
+- [x] Windows installer build and self-checks (public release artifacts pending)
+- [x] One-command server setup for Windows, macOS, Linux and Raspberry Pi ([`docs/SERVER_SETUP.md`](docs/SERVER_SETUP.md))
 - [ ] Verify everything end to end on a real phone and a real Raspberry Pi Zero 2 W
-- [ ] Measured performance results against the targets in `docs/PERF.md`
-- [ ] Benchmark and baseline-profile modules
+- [ ] Measure performance against the targets in `docs/PERF.md`
+- [ ] Complete manual Windows desktop UI and Android device evaluation
 - [ ] Optional encryption at rest
 - [ ] Hardware-backed storage of the pairing token on the phone
 - [ ] Signed release builds
 
 ## Known limitations
 
-- Not yet tested end to end on a real device and a real Raspberry Pi.
+- Real-phone-to-Raspberry-Pi end-to-end validation is pending.
 - Files on the node are not encrypted at rest.
 - Deduplication is per user: the same photo from two users is stored twice.
 - The node is meant for a trusted home network only.
 - Restoring the whole library to a new phone is not built; you can browse and download individual files.
-- Some screens still contain leftover code from an earlier prototype and are being replaced.
+- Windows installer artifacts have been built locally but are not yet distributed as a public release.
 
 ## Contributing
 
-This is a personal project in active development, so the structure may change quickly. Issues and suggestions are welcome.
+This project is in active development, so the structure may change quickly. Issues and suggestions are welcome.
 
 1. Open an issue to discuss larger changes first.
 2. Branch from the latest feature branch (never commit directly to `main`).
@@ -365,7 +377,7 @@ This is a personal project in active development, so the structure may change qu
 
 ## License
 
-No license has been chosen yet, which means all rights are reserved by the author. If you want to use or contribute to this project, please open an issue. A license will be added before any public release.
+The root project license is not finalized: the server package metadata currently declares MIT, but the repository has no root `LICENSE` file and this README previously stated that no license had been selected. Treat the project as all rights reserved until the maintainer resolves that mismatch and publishes clear license terms. Please open an issue before reusing or redistributing the code.
 
 ---
 

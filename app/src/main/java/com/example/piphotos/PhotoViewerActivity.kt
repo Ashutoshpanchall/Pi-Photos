@@ -49,6 +49,8 @@ import com.example.piphotos.media.LocalMediaItem
 import com.example.piphotos.media.ViewerSession
 import android.os.Trace
 import com.example.piphotos.perf.JankTracker
+import com.example.piphotos.media.LiquidGlass
+import com.example.piphotos.media.GlassStyle
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -127,6 +129,12 @@ class PhotoViewerActivity : AppCompatActivity() {
         insetsController.isAppearanceLightNavigationBars = false
 
         binding = ActivityPhotoViewerBinding.inflate(layoutInflater)
+        val glass = LiquidGlass
+        glass.apply(binding.topBar, binding.viewerBackdrop, viewer = true, style = GlassStyle.TOP_EDGE)
+        glass.apply(binding.bottomBar, binding.viewerBackdrop, viewer = true)
+        glass.apply(binding.videoControlsBar, binding.viewerBackdrop, radiusDp = 32f, viewer = true)
+        glass.apply(binding.tvMediaCounter, binding.viewerBackdrop, radiusDp = 20f, viewer = true)
+        glass.apply(binding.filmstripContainer, binding.viewerBackdrop, radiusDp = 16f, viewer = true)
         setContentView(binding.root)
         JankTracker.getInstance()?.track(this)
 
