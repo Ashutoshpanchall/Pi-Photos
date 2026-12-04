@@ -1,6 +1,6 @@
 # PiPhotos Storage Node — One-Command Server Setup Guide
 
-PiPhotos includes a privacy-first, self-hosted storage node that pairs seamlessly with the PiPhotos Android gallery app. It provides automatic encrypted backup, deduplication, multi-user accounts, and zero-configuration pairing.
+The PiPhotos storage node accepts photo and video backups from the Android app over your local network. Transfers use TLS. Backed-up files are stored unencrypted on the host. For a first run in a terminal, see the [README quick start](../README.md#2-start-a-storage-node-optional). This guide covers installation as a background service.
 
 ---
 
@@ -20,15 +20,15 @@ irm https://raw.githubusercontent.com/Ashutoshpanchall/Pi-Photos/main/install/in
 
 Both installers:
 - Print a summary plan before taking any action.
-- Are **100% idempotent** (re-running updates the server and safely preserves your database and existing photos).
+- Reuse the existing data directory when you update an installation. Back up its database and media before upgrading.
 - Set up auto-start background services and firewall rules by default.
 - Print your LAN URLs, a 10-minute pairing code, and an ASCII QR code ready to scan in the PiPhotos mobile app.
 
 ---
 
-## 2. Verifying Script Integrity Before Execution
+## 2. Downloading the installer for review
 
-If you prefer to verify the installation script before executing it:
+Download the installer first if you want to read it before running it. To use a checksum for integrity verification, compare it with a trusted expected value.
 
 ### Linux / macOS
 ```bash
