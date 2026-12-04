@@ -9,25 +9,29 @@ app/build/
 .externalNativeBuild
 .cxx
 .kotlin/
-local.properties
+/.gemini/
+.agents/
+graphify-out/
+.vscode/
+
+# Local credentials and signing material
 .env
 .env.*
 !.env.example
+local-admin.token
 *.jks
 *.keystore
 *.p12
 *.pfx
 *.pem
 *.key
-.agents/
-graphify-out/
-.vscode/
 
 # Server runtime data
 data/
 server/data/
 server/.venv/
 server/.pytest-tmp*/
+.pytest_cache/
 *.egg-info/
 build/
 dist/
