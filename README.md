@@ -6,7 +6,6 @@
 
 No cloud account. No subscription. Your photos stay on your phone, and, if you choose, on a Raspberry Pi, PC or Mac in your own home.
 
-[![Android CI](https://github.com/Ashutoshpanchall/Pi-Photos/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Ashutoshpanchall/Pi-Photos/actions/workflows/android-ci.yml)
 ![Android](https://img.shields.io/badge/Android-11%2B%20(API%2030)-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-app-7F52FF?logo=kotlin&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-server-3776AB?logo=python&logoColor=white)
@@ -299,7 +298,7 @@ Pi-Photos/
 │   ├── DEVICE_TEST.md      manual phone-and-node test checklist
 │   └── PERF.md             performance targets and measurements
 ├── scripts/perf/           measurement scripts (adb)
-├── .github/workflows/      CI matrix, binary releases, Android CI
+├── .github/workflows/      Installer smoke checks and release packaging
 └── AGENTS.md               engineering rules for contributors and AI agents
 ```
 
@@ -317,7 +316,7 @@ Set-Location .\server
 python -m pytest tests -q
 ```
 
-The Android and server test suites cover gallery, backup, storage, Windows setup, desktop gallery, recovery, and packaging behavior. CI runs Android unit tests, release leak checks, and server tests. Interactive Android and Windows UI behavior still needs manual device evaluation.
+The Android and server test suites cover gallery, backup, storage, Windows setup, desktop gallery, recovery, and packaging behavior. Interactive Android and Windows UI behavior still needs manual device evaluation.
 
 Conventions:
 
