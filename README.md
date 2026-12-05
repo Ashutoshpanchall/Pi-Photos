@@ -1,16 +1,37 @@
-# PiPhotos
+<div align="center">
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.webp" width="76" height="76" alt="">
+  <h1>PiPhotos</h1>
+  <p><strong>An Android photo gallery that backs up to a computer you own.</strong></p>
+  <p><a href="#quick-start">Get started</a> · <a href="docs/SERVER_SETUP.md">Server setup</a> · <a href="#windows-desktop-preview">Windows preview</a></p>
+</div>
 
-PiPhotos is a local gallery for Android 11 and later, with optional photo and video backup to a computer you control. Browse your phone’s photos, videos, folders, albums, and favourites without a server. Add a PiPhotos storage node on your home network to back up selected folders and browse the files you’ve saved there.
+## See PiPhotos in action
 
-**Status:** Pre-release. The Android gallery, pairing, resumable backups, and multi-user storage are implemented. A public Android APK and Windows installer are not available yet. End-to-end testing on a physical phone and Raspberry Pi is still pending. Keep a separate copy of important photos while trying PiPhotos.
+<p align="center">
+  <img src="docs/images/gallery-light.webp" alt="PiPhotos gallery in light mode" width="225">
+  <img src="docs/images/gallery-dark.webp" alt="PiPhotos gallery in dark mode" width="225">
+  <img src="docs/images/backup.webp" alt="PiPhotos Backup tab and storage node setup" width="225">
+</p>
 
-## 1. Run the Android app
+*Screenshots from an Android emulator using [sample photos from Unsplash](https://unsplash.com/license).*
+
+## What you can do
+
+- **Browse on your phone.** View photos and videos in a timeline, open folders and albums, and mark favourites. The gallery works offline on Android 11 and later.
+- **Back up selected folders.** Pair with a storage node on your home network. Uploads resume after an interruption and skip files already backed up.
+- **Retrieve your files.** Browse and download backed-up media from the app. Copies on the storage node are kept in ordinary folders.
+
+## Quick start
+
+### 1. Run the Android app
+
+PiPhotos is a pre-release project. Build the app from source while a public APK is pending.
 
 Open the project folder in Android Studio with JDK 21 and install the Android SDK platform requested by Gradle. Select an Android 11+ phone or emulator and click **Run**. On a physical phone, enable USB debugging first. Grant photo and video access when the app opens.
 
 You can also install the debug build from the project folder with `./gradlew installDebug` on macOS or Linux, or `.\gradlew.bat installDebug` in Windows PowerShell.
 
-## 2. Start a storage node (optional)
+### 2. Start a storage node (optional)
 
 Use a computer with Python 3.10–3.14 and enough free space for your library. Connect it to the same home network as your phone. Run one of these commands from the project folder.
 
@@ -28,7 +49,7 @@ bash server/run.sh
 
 The launcher installs dependencies in a Python virtual environment on first run and starts the node in the terminal. Keep the terminal open and the computer awake during backups. For a service that starts automatically, storage configuration, and firewall checks, see the [storage node setup guide](docs/SERVER_SETUP.md).
 
-## 3. Pair your phone and check the first backup
+### 3. Pair your phone and check the first backup
 
 1. In PiPhotos, open **Backup** and start storage node setup.
 2. Choose the discovered node or scan the QR code shown by the server. If discovery fails, enter the server address and pairing code from the terminal.
@@ -39,6 +60,15 @@ For a pairing failure, confirm both devices are on the same network and that the
 ## Windows desktop preview
 
 The [Windows desktop preview branch](https://github.com/Ashutoshpanchall/Pi-Photos/tree/feature/windows-desktop-platform#windows-desktop-preview) has a setup wizard, desktop gallery, PC import, export, recovery tools, and the Android Liquid Glass UI. Installer packaging has been exercised locally. Interactive desktop checks and release publication are pending.
+
+## Project status
+
+| Area | Where it stands |
+| --- | --- |
+| Android gallery and storage node | Gallery, pairing, resumable uploads, and multi-user storage implemented |
+| Windows desktop and Android Liquid Glass | Available from source on the [preview branch](https://github.com/Ashutoshpanchall/Pi-Photos/tree/feature/windows-desktop-platform) |
+| Public downloads | Android APK and Windows installer releases pending |
+| Physical device testing | Phone-to-Raspberry-Pi end-to-end testing pending |
 
 ## Privacy and storage
 
