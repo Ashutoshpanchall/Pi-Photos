@@ -49,6 +49,26 @@ class TimelineView @JvmOverloads constructor(
     var onModeChanged: ((TimelineGroupMode) -> Unit)? = null
 
     val selectedIds: Set<Long> get() = adapter.selectedIds
+    private val defaultBottomPadding = binding.rvTimelineGrid.paddingBottom
+    private val defaultStickyMargin = (binding.stickyHeaderOverlay.layoutParams as LayoutParams).topMargin
+
+    fun setGlassInsets(top: Int, bottom: Int) {
+        val grid = binding.rvTimelineGrid
+        val bottomPadding = maxOf(defaultBottomPadding, bottom)
+        if (grid.paddingTop == top && grid.paddingBottom == bottomPadding) return
+        grid.setPadding(grid.paddingLeft, top, grid.paddingRight, bottomPadding)
+
+        val sticky = binding.stickyHeaderOverlay
+        val stickyParams = sticky.layoutParams as LayoutParams
+        stickyParams.topMargin = defaultStickyMargin + top
+        sticky.layoutParams = stickyParams
+
+        val track = binding.layoutFastScroll
+        val trackParams = track.layoutParams as LayoutParams
+        trackParams.topMargin = top
+        trackParams.bottomMargin = bottom
+        track.layoutParams = trackParams
+    }
     var isSelectionMode: Boolean
         get() = adapter.isSelectionMode
         set(value) {

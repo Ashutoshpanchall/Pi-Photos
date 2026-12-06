@@ -12,6 +12,9 @@ import androidx.room.PrimaryKey;
     }
 )
 public class MediaIndexEntity {
+    @ColumnInfo(name = "display_name")
+    public String displayName;
+
     @PrimaryKey
     public long id;
 

@@ -8,7 +8,7 @@ The PiPhotos storage node accepts photo and video backups from the Android app o
 
 Run the single command for your platform in a terminal or PowerShell prompt. No Python knowledge, manual dependency compilation, or database configuration is required.
 
-### macOS, Linux & Raspberry Pi
+### macOS and Linux
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Ashutoshpanchall/Pi-Photos/main/install/install.sh | sh
 ```
@@ -94,12 +94,39 @@ Get-FileHash .\install.ps1 -Algorithm SHA256
   ```
 
 ### Raspberry Pi
+
+Run these commands on the Pi, either directly or over SSH. Use Raspberry Pi OS and connect your phone and Pi to the same local network.
+
+```sh
+sudo apt update && sudo apt install -y curl git python3 python3-venv
+curl -fsSL https://raw.githubusercontent.com/Ashutoshpanchall/Pi-Photos/main/install/install.sh -o piphotos-install.sh && sh piphotos-install.sh
+```
+
+- At the storage prompt, press Enter to use the system card or keep the configured destination. For USB, mount the drive first, give your user write access, and enter the mount path. Raspberry Pi OS Lite requires configuring a persistent mount so the same path is available after reboot. See the [Raspberry Pi external storage guide](https://www.raspberrypi.com/documentation/computers/configuration.html#external-storage).
+- Enter a limit such as `4GiB` or press Enter to accept the detected limit. The node keeps space in reserve for the system. Use `--capacity 4GiB` for unattended setup.
+- When the installer shows the QR code, open **Backup** in the Android app and start pairing. Run `~/.local/bin/piphotos-server pair` if the code expires.
+- If you previously ran the server from source, use its existing data directory. Stop the foreground instance before switching to the service. Pass `--data-dir /path/to/existing-vault` and the existing `--port` if you changed it. Check the printed data and storage paths before pairing.
+
 - **64-bit OS Recommended**: We strongly recommend using **64-bit Raspberry Pi OS** (`aarch64`). 32-bit OS (`armv7l`) may lack precompiled wheels for cryptographic dependencies.
 - **Pi Zero 2 W Memory Tuning**: On devices with $\le 512\text{ MB}$ RAM, the service renderer automatically applies memory constraints (`MemoryMax=200M`) and restricts uvicorn to a single worker.
 - **mDNS Hostname Lookup**: Ensure `avahi-daemon` is installed so phones can locate `hostname.local`:
   ```bash
   sudo apt install -y avahi-daemon
   ```
+
+### Start a source install at boot
+
+Stop the foreground process with Ctrl+C if it is still running. From the PiPhotos directory on the Pi, run:
+
+```sh
+bash server/run.sh --enable-at-boot
+```
+
+Append `--data-dir /path/to/existing-vault` if you supplied that option when you first ran the server. This registers the current checkout as a user service and uses the existing database, certificates and storage configuration. The service starts after reboot and stays up when you close SSH. Run `systemctl --user stop piphotos` to stop it until the next boot, or `systemctl --user disable --now piphotos` to stop it and turn off automatic startup. If the Pi requires administrator approval for startup before login, run `sudo loginctl enable-linger "$USER"` and repeat the setup command.
+
+### Restarting an existing vault
+
+A service install starts again after a reboot. Run `systemctl --user status piphotos` for a user install, or `sudo systemctl status piphotos` for a system install. For a source install, run `bash server/run.sh --data-dir /path/to/existing-vault` from the PiPhotos directory on the Pi. Reuse the same data directory and backup drive across restarts to preserve the SQLite index, TLS identity, and paired devices. If the phone uses a different pairing for the same account, open **Backup → Files on Storage Node** and select **All devices** to browse that account's earlier backups.
 
 ### Storage Drives & Filesystem Deduplication
 - PiPhotos uses streaming Content-Addressable Storage (CAS) with hard links for deduplication.
@@ -114,6 +141,17 @@ Get-FileHash .\install.ps1 -Algorithm SHA256
 2. Tap the Cloud icon on the top app bar or navigate to **Backup > Set up Storage Node**.
 3. Point your camera at the QR code displayed in the server terminal, or enter your server's LAN IP and the 6-digit code.
 4. The app pins the server's TLS fingerprint for end-to-end authentication.
+
+### Restoring management access on an owner's paired phone
+
+The first phone paired to the owner account can manage users and storage. Additional owner phones can back up and browse that account's photos. To grant management to an existing owner pairing, run these commands on the storage node with the same data directory used by the server.
+
+```sh
+piphotos-server owner-devices
+piphotos-server owner-devices --grant-manage DEVICE_ID
+```
+
+For a source install, run the equivalent command from the server directory with `.venv/bin/python -m piphotos_server.cli owner-devices`. Include `--data-dir /path/to/existing-vault` if you chose a custom location. Refresh **You → Users & Storage** on the phone after granting access.
 
 ### Re-opening a Pairing Window Anytime
 You never need to restart the server to pair a new device or user. Simply run:

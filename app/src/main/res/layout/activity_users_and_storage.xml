@@ -129,7 +129,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="218.4 GB Free"
+                        android:text="Checking storage…"
                         android:textColor="@color/text_primary"
                         android:textSize="18sp"
                         android:textStyle="bold" />
@@ -138,7 +138,7 @@
                         android:id="@+id/tvOverviewTotal"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="of 500.0 GB"
+                        android:text=""
                         android:textColor="@color/text_secondary"
                         android:textSize="14sp" />
                 </LinearLayout>
@@ -150,7 +150,7 @@
                     android:layout_height="8dp"
                     android:layout_marginTop="8dp"
                     android:max="100"
-                    android:progress="56"
+                    android:progress="0"
                     android:progressTint="@color/primary_blue" />
 
                 <LinearLayout
@@ -164,7 +164,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Allocated Quotas: 300.0 GB"
+                        android:text=""
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 
@@ -172,10 +172,18 @@
                         android:id="@+id/tvOverviewReserved"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Disk Reserve: 50.0 GB"
+                        android:text=""
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
                 </LinearLayout>
+                <TextView
+                    android:id="@+id/tvVaultAllocation"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
             </LinearLayout>
 
             <!-- ACTION BUTTONS ROW -->

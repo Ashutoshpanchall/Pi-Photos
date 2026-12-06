@@ -11,6 +11,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import com.example.piphotos.media.LiquidGlass
 import kotlinx.coroutines.launch
 import com.example.piphotos.databinding.FragmentProfileBinding
 import com.example.piphotos.databinding.ItemNodeUserBinding
@@ -33,6 +34,7 @@ class ProfileFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        LiquidGlass.applySection(binding.headerProfile, binding.glassScrollContent)
 
         binding.btnProfileSetupPi.setOnClickListener {
             DevicePairingBottomSheet {
@@ -93,45 +95,38 @@ class ProfileFragment : Fragment() {
         renderUsersList()
     }
 
+    private fun formatVaultSize(bytes: Long): String =
+        if (bytes >= 1024L * 1024 * 1024) {
+            String.format(java.util.Locale.getDefault(), "%.1f GiB", bytes / (1024.0 * 1024 * 1024))
+        } else com.example.piphotos.sync.QuotaStateManager.formatBytes(bytes)
+            .replace(" MB", " MiB").replace(" KB", " KiB")
+
     private fun bindDeviceStorage() {
         _binding?.let { b ->
             val context = context ?: return
             val isPaired = SyncNodePreferences.isPaired(context)
             if (isPaired) {
                 val syncRepo = com.example.piphotos.sync.SyncRepository.getInstance(context)
-                val isOwner = SyncNodePreferences.isOwner(context)
-                val displayName = SyncNodePreferences.getDisplayName(context).ifEmpty { "Member" }
-
+                b.tvQuotaUsed.text = "Checking vault storage…"
+                b.tvQuotaFree.text = ""
+                b.pbPersonalQuota.visibility = View.GONE
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val res = syncRepo.fetchServerStatus()
-                    res.onSuccess { status ->
-                        val usedGb = status.userUsed / (1024.0 * 1024.0 * 1024.0)
-                        val quotaGb = status.userQuota / (1024.0 * 1024.0 * 1024.0)
-                        val freeGb = status.userFree / (1024.0 * 1024.0 * 1024.0)
-
-                        if (!isOwner) {
-                            if (status.userQuota == 0L) {
-                                b.tvQuotaUsed.text = String.format(java.util.Locale.US, "Joined as %s · %.1f GB used", displayName, usedGb)
-                                b.tvQuotaFree.text = "Unlimited"
-                                b.pbPersonalQuota.progress = 0
-                            } else {
-                                val pct = ((status.userUsed.toDouble() / status.userQuota.toDouble()) * 100).toInt()
-                                b.tvQuotaUsed.text = String.format(java.util.Locale.US, "Joined as %s · %.1f GB of %.0f GB used", displayName, usedGb, quotaGb)
-                                b.tvQuotaFree.text = String.format(java.util.Locale.US, "%.1f GB free", freeGb)
-                                b.pbPersonalQuota.progress = pct.coerceIn(0, 100)
-                            }
-                        } else {
-                            if (status.userQuota == 0L) {
-                                b.tvQuotaUsed.text = String.format(java.util.Locale.US, "%.1f GB used (Unlimited)", usedGb)
-                                b.tvQuotaFree.text = "Unlimited"
-                                b.pbPersonalQuota.progress = 0
-                            } else {
-                                val pct = ((status.userUsed.toDouble() / status.userQuota.toDouble()) * 100).toInt()
-                                b.tvQuotaUsed.text = String.format(java.util.Locale.US, "%.1f GB of %.0f GB used", usedGb, quotaGb)
-                                b.tvQuotaFree.text = String.format(java.util.Locale.US, "%.1f GB free", freeGb)
-                                b.pbPersonalQuota.progress = pct.coerceIn(0, 100)
-                            }
+                    syncRepo.fetchServerStatus().onSuccess { status ->
+                        renderUsersList()
+                        val used = formatVaultSize(status.userUsed)
+                        val free = formatVaultSize(status.availableBytes)
+                        b.tvQuotaUsed.text = if (status.userQuota == 0L) "$used used · no personal limit" else {
+                            val limit = formatVaultSize(status.userQuota)
+                            "$used of $limit used"
                         }
+                        b.tvQuotaFree.text = "$free available"
+                        if (status.userQuota > 0) {
+                            b.pbPersonalQuota.visibility = View.VISIBLE
+                            b.pbPersonalQuota.progress = (100.0 * status.userUsed / status.userQuota).toInt().coerceIn(0, 100)
+                        }
+                    }.onFailure {
+                        b.tvQuotaUsed.text = "Vault storage unavailable"
+                        b.tvQuotaFree.text = ""
                     }
                 }
             } else {
@@ -151,8 +146,8 @@ class ProfileFragment : Fragment() {
                     b.pbPersonalQuota.progress = percent
                 } catch (_: Exception) {
                     b.tvQuotaUsed.text = "Internal Storage"
-                    b.tvQuotaFree.text = "Available"
-                    b.pbPersonalQuota.progress = 10
+                    b.tvQuotaFree.text = "Storage details unavailable"
+                    b.pbPersonalQuota.visibility = View.GONE
                 }
             }
         }
@@ -163,6 +158,8 @@ class ProfileFragment : Fragment() {
         val context = context ?: return
         val isPaired = SyncNodePreferences.isPaired(context)
         if (!isPaired) {
+            b.tvProfileIdentity.text = "This phone"
+            b.tvProfileAccountDetail.text = "PiPhotos gallery"
             b.cardPersonalQuota.visibility = View.GONE
             b.layoutPeopleSection.visibility = View.GONE
             b.layoutNodePill.visibility = View.GONE
@@ -175,6 +172,10 @@ class ProfileFragment : Fragment() {
         }
 
         val isOwner = SyncNodePreferences.isOwner(context)
+        val role = SyncNodePreferences.getUserRole(context)
+        val name = SyncNodePreferences.getDisplayName(context)
+        b.tvProfileIdentity.text = if (role == "unknown" || name.isNullOrBlank()) "This phone" else name
+        b.tvProfileAccountDetail.text = SyncNodePreferences.getNodeName(context) ?: "Paired vault"
 
         b.cardProfilePiOptIn.visibility = View.GONE
         b.cardPersonalQuota.visibility = View.VISIBLE
@@ -183,9 +184,7 @@ class ProfileFragment : Fragment() {
         b.rowUsersAndStorage.visibility = if (isOwner) View.VISIBLE else View.GONE
         b.dividerUsersAndStorage.visibility = if (isOwner) View.VISIBLE else View.GONE
 
-        val pairedNode = SyncNodePreferences.getPairedNode(context)
-        val nodeName = pairedNode?.nodeName ?: NodeRepository.nodeName
-        b.layoutNodePill.visibility = if (nodeName.isNotEmpty()) View.VISIBLE else View.GONE
+        b.layoutNodePill.visibility = View.GONE
 
         val users = NodeRepository.getUsers()
         b.layoutPeopleSection.visibility = if (isOwner && users.isNotEmpty()) View.VISIBLE else View.GONE
@@ -306,7 +305,7 @@ class ProfileFragment : Fragment() {
     private fun updateThemePills(mode: String) {
         val activeBg = R.drawable.bg_pill_capsule
         val activeText = ContextCompat.getColor(requireContext(), R.color.text_primary)
-        val inactiveText = ContextCompat.getColor(requireContext(), R.color.text_tertiary)
+        val inactiveText = ContextCompat.getColor(requireContext(), R.color.section_detail)
 
         binding.btnThemeLight.background = if (mode == ThemeManager.THEME_LIGHT) ContextCompat.getDrawable(requireContext(), activeBg) else null
         binding.btnThemeLight.setTextColor(if (mode == ThemeManager.THEME_LIGHT) activeText else inactiveText)

@@ -376,6 +376,14 @@ Returns the caller's profile and current device info. Used by the mobile app to 
 }
 ```
 
+### GET /api/v1/folders
+
+Lists folders across the authenticated user's devices. Pass `device_id` to limit the results to one device. Each entry includes `name`, `item_count`, `total_bytes`, and `cover_file_id`. A missing backup drive returns HTTP 503 with a storage error.
+
+### GET /api/v1/files/{file_id}/thumbnail
+
+Returns a small JPEG preview for a supported photo owned by the authenticated account. A missing file, a file held by another account, or an unsupported preview returns HTTP 404. The original remains available through the content endpoint.
+
 ### GET /api/v1/files
 
 **Auth:** Required

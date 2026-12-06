@@ -6,6 +6,20 @@ import com.example.piphotos.net.ServerStatus
 import java.util.Locale
 
 object QuotaStateManager {
+    data class BackupShortfall(val limit: String, val needed: Long, val available: Long)
+
+    fun backupShortfall(storage: QuotaState, totalBytes: Long, bytesToTransfer: Long): BackupShortfall? {
+        val constraints = buildList {
+            if (storage.quotaBytes > 0) add(BackupShortfall(
+                "Personal quota", totalBytes, (storage.quotaBytes - storage.usedBytes).coerceAtLeast(0)
+            ))
+            if (storage.allocationBytes > 0) add(BackupShortfall(
+                "Vault allocation", totalBytes, (storage.allocationBytes - storage.allocationUsedBytes).coerceAtLeast(0)
+            ))
+            add(BackupShortfall("Backup drive", bytesToTransfer, storage.writableDiskBytes))
+        }
+        return constraints.maxByOrNull { it.needed - it.available }?.takeIf { it.needed > it.available }
+    }
 
     fun computeStatus(usedBytes: Long, quotaBytes: Long): QuotaStatus {
         if (quotaBytes <= 0L) {
@@ -36,7 +50,8 @@ object QuotaStateManager {
             errorMessage = null,
             availableBytes = freeBytes,
             allocationBytes = status.allocationBytes,
-            allocationUsedBytes = status.allocationUsedBytes
+            allocationUsedBytes = status.allocationUsedBytes,
+            writableDiskBytes = (status.diskFree - status.diskReserved).coerceAtLeast(0L)
         )
     }
 

@@ -13,6 +13,7 @@
 #   --dry-run                 Show actions without modifying the system
 #   --data-dir <path>         Base directory for database, config, certs, and logs
 #   --storage-dir <path>      Storage directory for photos (default: <data-dir>/storage)
+#   --capacity <size>         Maximum space PiPhotos can use (example: 4GiB)
 #   --port <port>             HTTPS port to listen on (default: 8443)
 #   --name <name>             Server display name
 #   --ref <git-ref>           Branch, tag, or commit to install (default: main)
@@ -25,6 +26,8 @@ REF="main"
 PORT="8443"
 DATA_DIR=""
 STORAGE_DIR=""
+CAPACITY=""
+STANDALONE_BINARY=0
 NAME=""
 DRY_RUN=0
 NO_SERVICE=0
@@ -41,6 +44,7 @@ Options:
   --dry-run             Print planned operations without making any changes
   --data-dir <path>     Directory for server config, database, certs, and logs
   --storage-dir <path>  Directory where uploaded media files are stored
+  --capacity <size>     Maximum space PiPhotos can use (example: 4GiB)
   --port <port>         Port to listen on (default: 8443)
   --name <name>         Server display name in the PiPhotos mobile app
   --ref <ref>           Git branch, tag, or commit to install (default: main)
@@ -68,6 +72,10 @@ while [ $# -gt 0 ]; do
       ;;
     --storage-dir)
       STORAGE_DIR="$2"
+      shift 2
+      ;;
+    --capacity)
+      CAPACITY="$2"
       shift 2
       ;;
     --port)
@@ -154,6 +162,9 @@ echo "  Data Dir:      $TARGET_DATA_DIR"
 if [ -n "$STORAGE_DIR" ]; then
   echo "  Storage Dir:   $STORAGE_DIR"
 fi
+if [ -n "$CAPACITY" ]; then
+  echo "  Allocation:    $CAPACITY"
+fi
 if [ "$NO_SERVICE" = "1" ]; then
   echo "  Auto-Start:    Disabled (--no-service)"
 else
@@ -174,11 +185,6 @@ if [ "$DRY_RUN" = "1" ]; then
   exit 0
 fi
 
-# Persist pointer file
-POINTER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/piphotos"
-mkdir -p "$POINTER_DIR" 2>/dev/null || true
-printf '{\n  "data_dir": "%s",\n  "port": %d\n}\n' "$TARGET_DATA_DIR" "$PORT" > "$POINTER_DIR/location" 2>/dev/null || true
-
 if [ "$YES" != "1" ] && [ -t 0 ]; then
   printf "Proceed with installation? [Y/n]: "
   read -r CONFIRM
@@ -193,6 +199,29 @@ fi
 # ---------------------------------------------------------------------------
 # 3. Locate or install Astral uv (fast Python tool manager)
 # ---------------------------------------------------------------------------
+if [ "$IS_RPI" = "1" ] && [ "$YES" != "1" ] && [ -t 0 ]; then
+  if [ -z "$STORAGE_DIR" ]; then
+    echo "Press Enter to use the system card or keep an existing vault's drive."
+    if command -v lsblk >/dev/null 2>&1; then
+      lsblk -o NAME,TRAN,SIZE,FSTYPE,LABEL,MOUNTPOINTS
+    fi
+    printf "Mounted USB drive path (optional): "
+    read -r STORAGE_MOUNT
+    if [ -n "$STORAGE_MOUNT" ]; then
+      if [ "$STORAGE_MOUNT" = "/" ] || ! mountpoint -q -- "$STORAGE_MOUNT" || [ ! -w "$STORAGE_MOUNT" ]; then
+        echo "Choose a mounted, writable USB drive. See the Raspberry Pi storage guide." >&2
+        exit 1
+      fi
+      STORAGE_DIR="${STORAGE_MOUNT%/}/PiPhotos"
+      df -h -- "$STORAGE_MOUNT"
+    fi
+  fi
+  if [ -z "$CAPACITY" ]; then
+    printf "PiPhotos storage limit (example: 4GiB, Enter for detected default or existing limit): "
+    read -r CAPACITY
+  fi
+fi
+
 UV_BIN=""
 if command -v uv >/dev/null 2>&1; then
   UV_BIN="$(command -v uv)"
@@ -288,7 +317,7 @@ echo "piphotos-server ready at: $SERVER_BIN"
 # ---------------------------------------------------------------------------
 echo ""
 echo "Configuring PiPhotos server..."
-set -- "$SERVER_BIN" setup --yes --port "$PORT"
+set -- "$SERVER_BIN" setup --yes --keep-storage --port "$PORT"
 if [ -n "$DATA_DIR" ]; then
   set -- "$@" --data-dir "$DATA_DIR"
 fi
@@ -297,6 +326,10 @@ if [ -n "$STORAGE_DIR" ]; then
 fi
 if [ -n "$NAME" ]; then
   set -- "$@" --name "$NAME"
+fi
+
+if [ -n "$CAPACITY" ]; then
+  set -- "$@" --capacity "$CAPACITY"
 fi
 
 "$@"
@@ -321,7 +354,7 @@ if [ "$NO_SERVICE" != "1" ]; then
   for _ in 1 2 3 4 5; do
     sleep 1
     if command -v curl >/dev/null 2>&1; then
-      if curl -k -s -f "https://127.0.0.1:$PORT/api/v1/info" >/dev/null 2>&1; then
+      if curl -k -s -f --max-time 3 "https://127.0.0.1:$PORT/api/v1/info" >/dev/null 2>&1; then
         HEALTHY=1
         break
       fi
@@ -349,9 +382,10 @@ if [ "$NO_SERVICE" != "1" ]; then
     echo "  3. Scan the QR code above or enter the 6-digit code."
     echo "============================================================"
   else
-    echo "Notice: Service registered. If loopback check timed out, inspect status with:"
+    echo "Error: the server did not respond to its local health check. Inspect status with:"
     echo "  $SERVER_BIN status"
     echo "  $SERVER_BIN logs"
+    exit 1
   fi
 else
   echo ""

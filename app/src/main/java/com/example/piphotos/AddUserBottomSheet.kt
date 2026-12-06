@@ -160,7 +160,11 @@ class AddUserBottomSheet(
                     binding.ivInviteQr.visibility = View.GONE
                 }
             }.onFailure { err ->
-                binding.tvErrorMessage.text = err.localizedMessage ?: "Failed to create user"
+                binding.tvErrorMessage.text =
+                    if ((err as? com.example.piphotos.net.HttpException)?.reason == "insufficient_device_role") {
+                        binding.btnSubmitCreate.isEnabled = false
+                        "Use a management device to send an invite."
+                    } else err.localizedMessage ?: "Failed to create user"
                 binding.tvErrorMessage.visibility = View.VISIBLE
             }
         }

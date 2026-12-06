@@ -20,6 +20,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.piphotos.BackupPreferences
 import com.example.piphotos.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -39,6 +40,7 @@ class MediaSyncWorker(
         val pairedNode = SyncNodePreferences.getPairedNode(applicationContext)
             ?: return@withContext Result.success()
 
+        if (SyncNodePreferences.isBackupPaused(applicationContext)) return@withContext Result.success()
         SyncNodePreferences.setSyncInProgress(applicationContext, true)
 
         try {
@@ -52,7 +54,12 @@ class MediaSyncWorker(
             val syncRepo = SyncRepository.getInstance(applicationContext)
             val outcome = syncRepo.syncAll(
                 pairedNode = pairedNode,
-                isCancelled = { isStopped },
+                isCancelled = {
+                    isStopped || SyncNodePreferences.isBackupPaused(applicationContext) ||
+                        SyncNodePreferences.getPairedNode(applicationContext)?.let {
+                            SyncNodePreferences.backupDestinationKey(it)
+                        } != SyncNodePreferences.backupDestinationKey(pairedNode)
+                },
                 onProgressUpdate = { current, total, name ->
                     try {
                         setForegroundAsync(createForegroundInfo(current, total, name))
@@ -73,7 +80,7 @@ class MediaSyncWorker(
                     )
                 }
                 is SyncOutcome.Cancelled -> {
-                    Result.retry()
+                    if (SyncNodePreferences.isBackupPaused(applicationContext)) Result.success() else Result.retry()
                 }
                 is SyncOutcome.Interrupted -> {
                     val err = outcome.error
@@ -84,6 +91,8 @@ class MediaSyncWorker(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val syncErr = SyncError.fromThrowable(e)
             if (syncErr.canRetry && runAttemptCount < 5) {
@@ -151,6 +160,7 @@ class MediaSyncWorker(
         const val KEY_ERROR_REASON = "error_reason"
 
         fun schedulePeriodicSync(context: Context) {
+            if (SyncNodePreferences.isBackupPaused(context)) return
             val allowCellular = BackupPreferences.isCellularPhotosAllowed(context) || BackupPreferences.isCellularVideosAllowed(context)
             val chargingOnly = BackupPreferences.isChargingOnly(context)
 
@@ -172,6 +182,7 @@ class MediaSyncWorker(
         }
 
         fun scheduleMediaContentTrigger(context: Context) {
+            if (SyncNodePreferences.isBackupPaused(context)) return
             val paired = SyncNodePreferences.getPairedNode(context) ?: return
             val allowCellular = BackupPreferences.isCellularPhotosAllowed(context) || BackupPreferences.isCellularVideosAllowed(context)
             val chargingOnly = BackupPreferences.isChargingOnly(context)
@@ -199,6 +210,7 @@ class MediaSyncWorker(
         }
 
         fun enqueueImmediateSync(context: Context, force: Boolean = false) {
+            if (SyncNodePreferences.isBackupPaused(context)) return
             val allowCellular = if (force) true else (BackupPreferences.isCellularPhotosAllowed(context) || BackupPreferences.isCellularVideosAllowed(context))
             val chargingOnly = if (force) false else BackupPreferences.isChargingOnly(context)
 

@@ -34,6 +34,7 @@ object SyncNodePreferences {
     private const val KEY_SERVER_ID = "server_id"
     private const val KEY_LAST_SEEN_AT = "last_seen_at_ms"
     private const val KEY_USER_ROLE = "user_role"
+    private const val KEY_DEVICE_ROLE = "device_role"
     private const val KEY_DISPLAY_NAME = "display_name"
     private const val KEY_QUOTA_BYTES = "quota_bytes"
     private const val KEY_USED_BYTES = "used_bytes"
@@ -74,6 +75,19 @@ object SyncNodePreferences {
         )
     }
 
+    private const val KEY_MANUAL_PAUSE = "backup_paused_by_user"
+
+    fun isBackupPaused(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_MANUAL_PAUSE, false)
+
+    fun setBackupPaused(context: Context, paused: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_MANUAL_PAUSE, paused).apply()
+    }
+
+    internal fun backupDestinationKey(node: PairedNode): String =
+        listOf(node.serverId.ifBlank { node.tlsFingerprint.ifBlank { node.endpointUrl } }, node.userId, node.deviceId)
+            .joinToString("|")
+
     fun isPaired(context: Context): Boolean {
         return getPairedNode(context) != null
     }
@@ -99,6 +113,8 @@ object SyncNodePreferences {
             .putString(KEY_AUTH_TOKEN, authToken)
             .putLong(KEY_PAIRED_AT, now)
             .putString(KEY_TLS_FINGERPRINT, tlsFingerprint)
+            .remove(KEY_DEVICE_ROLE)
+            .remove(KEY_USER_ROLE)
             .putString(KEY_USER_ID, userId)
             .putString(KEY_DEVICE_ID, deviceId)
             .putString(KEY_SERVER_ID, serverId)
@@ -217,19 +233,23 @@ object SyncNodePreferences {
         displayName: String,
         quotaBytes: Long = 0L,
         usedBytes: Long = 0L,
-        deviceName: String = ""
+        deviceName: String = "",
+        deviceRole: String? = null
     ) {
-        getPrefs(context).edit()
+        val editor = getPrefs(context).edit()
             .putString(KEY_USER_ROLE, role)
             .putString(KEY_DISPLAY_NAME, displayName)
             .putLong(KEY_QUOTA_BYTES, quotaBytes)
             .putLong(KEY_USED_BYTES, usedBytes)
             .putString(KEY_DEVICE_NAME, deviceName)
-            .apply()
+        if (deviceRole != null) editor.putString(KEY_DEVICE_ROLE, deviceRole)
+        editor.apply()
     }
 
+    fun getDeviceRole(context: Context): String? = getPrefs(context).getString(KEY_DEVICE_ROLE, null)
+
     fun getUserRole(context: Context): String {
-        return getPrefs(context).getString(KEY_USER_ROLE, "owner") ?: "owner"
+        return getPrefs(context).getString(KEY_USER_ROLE, "unknown") ?: "unknown"
     }
 
     fun isOwner(context: Context): Boolean {

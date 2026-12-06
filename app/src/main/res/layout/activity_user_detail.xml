@@ -113,7 +113,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="1dp"
-                        android:text="@user · user@piphotos.internal"
+                        android:text=""
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 
@@ -133,7 +133,7 @@
                             android:paddingTop="2dp"
                             android:paddingEnd="8dp"
                             android:paddingBottom="2dp"
-                            android:text="Standard User"
+                            android:text=""
                             android:textColor="@color/primary_blue"
                             android:textSize="11sp"
                             android:textStyle="bold" />
@@ -143,7 +143,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="8dp"
-                            android:text="● Active"
+                            android:text=""
                             android:textColor="@color/status_green"
                             android:textSize="11sp"
                             android:textStyle="bold" />
@@ -177,7 +177,7 @@
                         android:id="@+id/tvUserDetailUsed"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="14.2 GB used"
+                        android:text=""
                         android:textColor="@color/text_primary"
                         android:textSize="17sp"
                         android:textStyle="bold" />
@@ -187,7 +187,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
-                        android:text="50.0 GB Quota"
+                        android:text=""
                         android:textColor="@color/text_secondary"
                         android:textSize="14sp" />
                 </RelativeLayout>
@@ -213,7 +213,7 @@
                         android:id="@+id/tvUserDetailAvailable"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="35.8 GB remaining"
+                        android:text=""
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 
@@ -222,7 +222,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
-                        android:text="28.4% used"
+                        android:text=""
                         android:textColor="@color/text_primary"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -258,7 +258,7 @@
                         android:id="@+id/tvUserStatPhotos"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="682"
+                        android:text=""
                         android:textColor="@color/text_primary"
                         android:textSize="18sp"
                         android:textStyle="bold" />
@@ -267,7 +267,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Photos"
+                        android:text="Backed-up files"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -288,7 +288,7 @@
                         android:id="@+id/tvUserStatVideos"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="14"
+                        android:text=""
                         android:textColor="@color/text_primary"
                         android:textSize="18sp"
                         android:textStyle="bold" />
@@ -297,7 +297,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Videos"
+                        android:text="Paired devices"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -308,31 +308,7 @@
                     android:layout_height="32dp"
                     android:background="@color/divider_subtle" />
 
-                <LinearLayout
-                    android:visibility="gone"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="center"
-                    android:orientation="vertical">
 
-                    <TextView
-                        android:id="@+id/tvUserStatVault"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="2"
-                        android:textColor="@color/text_primary"
-                        android:textSize="18sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="Encrypted"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
-                </LinearLayout>
             </LinearLayout>
 
             <!-- SECTION: Admin Actions -->

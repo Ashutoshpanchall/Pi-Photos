@@ -34,6 +34,38 @@ from piphotos_server.paths import resolve_paths
 DiskUsage = collections.namedtuple("usage", "total used free")
 
 
+def test_missing_drive_has_no_estimated_capacity(tmp_path):
+    from piphotos_server.control import ControlError, ServerController
+    controller = ServerController(data_dir=str(tmp_path))
+    with patch("shutil.disk_usage", side_effect=OSError("drive disconnected")):
+        with pytest.raises(ControlError, match="storage"):
+            controller.get_storage_summary()
+
+
+def test_setup_stops_before_saving_guessed_allocation(tmp_path):
+    from piphotos_server.cli import cmd_setup
+    args = build_parser().parse_args(["setup", "--data-dir", str(tmp_path), "--yes"])
+    with patch("shutil.disk_usage", side_effect=OSError("drive disconnected")), \
+         patch("piphotos_server.cli.write_pointer_file"):
+        assert cmd_setup(args) != 0
+    assert not (tmp_path / "config.json").exists()
+
+
+def test_installer_keeps_existing_storage_path(tmp_path, monkeypatch):
+    from piphotos_server.cli import cmd_setup
+
+    config = tmp_path / "config.json"
+    monkeypatch.setenv("PIPHOTOS_CONFIG", str(config))
+    monkeypatch.delenv("PIPHOTOS_STORAGE", raising=False)
+    config.write_text(json.dumps({"storage": str(tmp_path / "existing")}), encoding="utf-8")
+    args = build_parser().parse_args([
+        "setup", "--data-dir", str(tmp_path), "--storage-dir", str(tmp_path / "new"),
+        "--keep-storage",
+    ])
+    assert cmd_setup(args) != 0
+    assert not (tmp_path / "new").exists()
+
+
 @pytest.fixture
 def test_env():
     """Create a temporary server test environment with isolated DB and storage."""

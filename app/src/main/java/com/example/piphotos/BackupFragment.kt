@@ -18,17 +18,14 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.piphotos.databinding.FragmentBackupBinding
+import coil.load
+import com.example.piphotos.media.LocalMediaIndex
 import com.example.piphotos.databinding.ItemBackupQueueBinding
-import com.example.piphotos.databinding.ItemServerFolderBinding
-import com.example.piphotos.db.AppDatabase
 import com.example.piphotos.db.SyncLedgerEntity
-import com.example.piphotos.net.PiHttpClient
-import com.example.piphotos.net.ServerFolderInfo
 import com.example.piphotos.sync.ConnectionState
 import com.example.piphotos.sync.ConnectionStateMonitor
 import com.example.piphotos.sync.DevicePairingBottomSheet
 import com.example.piphotos.sync.MediaSyncWorker
-import com.example.piphotos.sync.QuotaState
 import com.example.piphotos.sync.QuotaStateManager
 import com.example.piphotos.sync.QuotaStatus
 import com.example.piphotos.sync.SyncLedgerState
@@ -36,10 +33,11 @@ import com.example.piphotos.sync.SyncNodePreferences
 import com.example.piphotos.sync.SyncRepository
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
-import kotlinx.coroutines.Dispatchers
+import com.example.piphotos.media.LiquidGlass
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.Locale
 
 class BackupFragment : Fragment() {
@@ -73,17 +71,18 @@ class BackupFragment : Fragment() {
         }
     }
 
+    private var queueLimit = 3
+    private var queueJob: Job? = null
     private val queueAdapter = QueueAdapter(
         onRetryItem = { item ->
             val ctx = context ?: return@QueueAdapter
             val syncRepo = SyncRepository.getInstance(ctx)
             syncRepo.retryFailed(item.mediaId)
             MediaSyncWorker.enqueueImmediateSync(ctx, force = true)
-            Toast.makeText(ctx, "Retrying media_${item.mediaId}...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, "Retrying backup…", Toast.LENGTH_SHORT).show()
         }
     )
 
-    private val folderAdapter = ServerFolderAdapter()
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -96,9 +95,22 @@ class BackupFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        LiquidGlass.applySection(binding.headerBackup, binding.glassScrollContent)
 
         val context = requireContext()
-        connectionMonitor = ConnectionStateMonitor(context)
+        connectionMonitor = ConnectionStateMonitor.getInstance(context)
+
+        binding.btnPauseResume.setOnClickListener {
+            val pause = !SyncNodePreferences.isBackupPaused(context)
+            SyncNodePreferences.setBackupPaused(context, pause)
+            if (pause) {
+                MediaSyncWorker.cancelSync(context)
+            } else {
+                MediaSyncWorker.schedulePeriodicSync(context)
+                MediaSyncWorker.enqueueImmediateSync(context)
+            }
+            renderSyncState(SyncRepository.getInstance(context).syncState.value)
+        }
 
         // Activity log button
         binding.btnActivityLog.setOnClickListener {
@@ -110,14 +122,13 @@ class BackupFragment : Fragment() {
         binding.rvBackupQueue.adapter = queueAdapter
 
         // Setup Server Folders RecyclerView
-        binding.rvFoldersOnServer.layoutManager = LinearLayoutManager(context)
-        binding.rvFoldersOnServer.adapter = folderAdapter
 
         // Observe persistent connection state
         viewLifecycleOwner.lifecycleScope.launch {
             connectionMonitor?.connectionState?.collectLatest { state ->
                 lastObservedConnectionState = state
                 renderConnectionState(state)
+                renderSyncState(SyncRepository.getInstance(context).syncState.value)
             }
         }
 
@@ -169,6 +180,16 @@ class BackupFragment : Fragment() {
 
         binding.cardBackupProgress.setOnClickListener {
             showPairedNodeActionDialog()
+        }
+
+        binding.btnViewBackupQueue.setOnClickListener {
+            queueLimit += 20
+            refreshQueue()
+        }
+        binding.btnCollapseBackupQueue.setOnClickListener {
+            queueLimit = 3
+            refreshQueue()
+            binding.headerBackupQueue.requestFocus()
         }
 
         binding.btnRetryAllFailed.setOnClickListener {
@@ -233,7 +254,6 @@ class BackupFragment : Fragment() {
 
         binding.btnManageFolders.setOnClickListener {
             ManageFoldersBottomSheet {
-                refreshServerFolders()
                 MediaSyncWorker.enqueueImmediateSync(requireContext())
                 Toast.makeText(requireContext(), "Monitored folder backup updated", Toast.LENGTH_SHORT).show()
             }.show(childFragmentManager, ManageFoldersBottomSheet.TAG)
@@ -298,13 +318,11 @@ class BackupFragment : Fragment() {
         }
 
         observeSyncRepository()
-        refreshServerFolders()
     }
 
     override fun onResume() {
         super.onResume()
         updateBackupUiState()
-        refreshServerFolders()
         refreshQueue()
         connectionMonitor?.start(viewLifecycleOwner.lifecycleScope)
     }
@@ -330,16 +348,24 @@ class BackupFragment : Fragment() {
                     ContextCompat.getColor(context, R.color.status_green)
                 )
                 val nodeName = paired?.nodeName ?: "Storage Node"
-                val activeAddr = SyncNodePreferences.getActiveAddress(context)
-                val addrSnippet = if (!activeAddr.isNullOrEmpty()) " • $activeAddr" else ""
-                binding.tvBackupSubtitle.text = "Connected to $nodeName$addrSnippet"
+                binding.tvBackupSubtitle.text = "Connected to $nodeName"
             }
             is ConnectionState.ReachableAuthNeeded -> {
                 binding.dotConnectionStatus.backgroundTintList = ColorStateList.valueOf(
                     ContextCompat.getColor(context, R.color.status_amber)
                 )
                 val nodeName = paired?.nodeName ?: "Storage Node"
-                binding.tvBackupSubtitle.text = "$nodeName · Sign-in needed"
+                binding.tvBackupSubtitle.text = "$nodeName · Pair this phone again"
+            }
+            ConnectionState.Checking, ConnectionState.StorageUnavailable, ConnectionState.AccessDenied -> {
+                binding.dotConnectionStatus.backgroundTintList = ColorStateList.valueOf(
+                    ContextCompat.getColor(context, R.color.status_amber)
+                )
+                binding.tvBackupSubtitle.text = when (state) {
+                    ConnectionState.StorageUnavailable -> "Vault online · Backup drive unavailable"
+                    ConnectionState.AccessDenied -> "Vault online · Access denied"
+                    else -> "Checking vault connection…"
+                }
             }
             is ConnectionState.Unreachable -> {
                 binding.dotConnectionStatus.backgroundTintList = ColorStateList.valueOf(
@@ -355,7 +381,7 @@ class BackupFragment : Fragment() {
                 } else {
                     "offline"
                 }
-                binding.tvBackupSubtitle.text = "$nodeName · Offline ($lastSeenText)"
+                binding.tvBackupSubtitle.text = if (state.lastSeenMs > 0L) "$nodeName · Last seen $lastSeenText" else "$nodeName · Unreachable"
             }
         }
     }
@@ -367,14 +393,16 @@ class BackupFragment : Fragment() {
         binding.cardLocalOnly.visibility = if (isPaired) View.GONE else View.VISIBLE
         binding.cardPiOptIn.visibility = if (isPaired) View.GONE else View.VISIBLE
         binding.cardBackupProgress.visibility = if (isPaired) View.VISIBLE else View.GONE
+        binding.btnPauseResume.visibility = if (isPaired) View.VISIBLE else View.GONE
         binding.cardServerFiles.visibility = if (isPaired) View.VISIBLE else View.GONE
-        binding.headerServerFolders.visibility = if (isPaired) View.VISIBLE else View.GONE
-        binding.rvFoldersOnServer.visibility = if (isPaired) View.VISIBLE else View.GONE
+        binding.btnManageFolders.visibility = if (isPaired) View.VISIBLE else View.GONE
 
         if (!isPaired) {
             binding.cardErrorBanner.visibility = View.GONE
             binding.headerBackupQueue.visibility = View.GONE
             binding.rvBackupQueue.visibility = View.GONE
+            binding.btnViewBackupQueue.visibility = View.GONE
+            binding.btnCollapseBackupQueue.visibility = View.GONE
             renderConnectionState(ConnectionState.NotConfigured)
         } else {
             renderConnectionState(lastObservedConnectionState)
@@ -389,6 +417,10 @@ class BackupFragment : Fragment() {
             syncRepo.syncState.collectLatest { state ->
                 renderSyncState(state)
                 refreshQueue()
+                if (state.lastProgressAt > 0 && state.isSyncing) {
+                    delay(5_100L)
+                    renderSyncState(state)
+                }
             }
         }
 
@@ -404,6 +436,21 @@ class BackupFragment : Fragment() {
         val context = context ?: return
         if (!SyncNodePreferences.isPaired(context)) return
 
+        val paused = SyncNodePreferences.isBackupPaused(context)
+        binding.btnPauseResume.setText(if (paused) R.string.resume_backup else R.string.pause_backup)
+        binding.btnPauseResume.isEnabled = !(paused && state.isSyncing)
+        binding.tvBackupBytes.visibility = View.GONE
+        binding.tvLastBackupTime.visibility = View.GONE
+        if (paused) {
+            binding.tvBackupProgressTitle.text = if (state.isSyncing) "Pausing backup…" else "Paused by you"
+            binding.tvBackupProgressSubtitle.text = "Resume when you are ready."
+            binding.cpiBackupProgress.isIndeterminate = false
+            binding.cpiBackupProgress.progress = state.percentComplete
+            binding.layoutBackupMetrics.visibility = View.GONE
+            binding.cardErrorBanner.visibility = View.GONE
+            return
+        }
+
         // Freeze upload condition switches during active sync
         binding.switchWifi.isEnabled = !state.isSyncing
         binding.switchCellularPhotos.isEnabled = !state.isSyncing
@@ -417,7 +464,15 @@ class BackupFragment : Fragment() {
         val pct = if (quotaBytes > 0) ((usedBytes.toDouble() / quotaBytes.toDouble()) * 100).toInt().coerceIn(0, 100) else 0
 
         // Warning banner handling
-        when (val qStatus = quota.status) {
+        val shortfall = state.backupShortfall
+        if (shortfall != null) {
+            binding.cardErrorBanner.visibility = View.VISIBLE
+            binding.tvErrorBannerTitle.text = "Not enough room to finish backup"
+            binding.tvErrorBannerMessage.text = state.lastError
+            binding.btnErrorSecondaryAction.visibility = View.GONE
+            binding.btnErrorAction.visibility = View.VISIBLE
+            binding.btnErrorAction.text = "Check space again"
+        } else when (val qStatus = quota.status) {
             is QuotaStatus.AccountDisabled -> {
                 binding.cardErrorBanner.visibility = View.VISIBLE
                 binding.tvErrorBannerTitle.text = "Account Disabled"
@@ -473,8 +528,16 @@ class BackupFragment : Fragment() {
         }
 
         if (state.isSyncing) {
-            binding.tvBackupProgressTitle.text = "Backing Up Photos..."
-            binding.layoutBackupMetrics.visibility = View.VISIBLE
+            binding.tvBackupProgressTitle.text = when {
+                lastObservedConnectionState == ConnectionState.StorageUnavailable -> "Waiting for the backup drive"
+                state.uploadingCount > 0 && state.lastProgressAt > 0L -> "Backing up"
+                state.hashingCount > 0 -> "Preparing files"
+                else -> "Checking backup progress…"
+            }
+            binding.layoutBackupMetrics.visibility = if (
+                state.speedBytesPerSec > 0 && state.etaSeconds > 0 &&
+                System.currentTimeMillis() - state.lastProgressAt < 5_000L
+            ) View.VISIBLE else View.GONE
             binding.cardErrorBanner.visibility = View.GONE
             binding.cpiBackupProgress.progress = state.percentComplete
             binding.cpiBackupProgress.setIndicatorColor(ContextCompat.getColor(context, R.color.primary_blue))
@@ -508,79 +571,43 @@ class BackupFragment : Fragment() {
                 else -> ContextCompat.getColor(context, R.color.primary_blue)
             }
             binding.cpiBackupProgress.setIndicatorColor(ringColor)
-            binding.cpiBackupProgress.progress = if (quotaBytes > 0) pct else 100
+            binding.cpiBackupProgress.progress = state.percentComplete
 
-            val usageSummary = QuotaStateManager.formatUsageSummary(quota)
-            val freeSubtitle = QuotaStateManager.formatFreeSubtitle(quota)
-            val lastUpdated = QuotaStateManager.formatLastUpdated(quota.lastRefreshedAt)
-            val cellularNote = if (state.skippedCellularCount > 0) {
-                " • " + (state.skippedCellularExplanation ?: "${state.skippedCellularCount} waiting for Wi-Fi")
-            } else ""
-
-            binding.tvBackupBytes.text = usageSummary
-            binding.tvLastBackupTime.text = "$freeSubtitle · $lastUpdated"
-
-            if (state.isAllBackedUp) {
-                binding.tvBackupProgressTitle.text = "All Photos Backed Up"
-                binding.tvBackupProgressSubtitle.text = "$usageSummary$cellularNote"
-            } else if (state.doneCount > 0) {
-                binding.tvBackupProgressTitle.text = "Ready to Back Up"
-                binding.tvBackupProgressSubtitle.text = "${state.doneCount} of ${state.totalCount} backed up · $freeSubtitle$cellularNote"
-            } else {
-                binding.tvBackupProgressTitle.text = "Ready to Back Up"
-                binding.tvBackupProgressSubtitle.text = "Connected · $freeSubtitle$cellularNote"
+            binding.tvBackupProgressTitle.text = when {
+                state.isAllBackedUp -> "Backup complete"
+                shortfall != null || quota.isFullOrExceeded -> "Waiting for storage space"
+                state.failedCount > 0 -> "Some items need attention"
+                state.skippedCellularCount > 0 -> "Waiting for Wi-Fi"
+                state.pendingCount > 0 -> "Waiting to back up"
+                else -> "Ready to back up"
             }
+            binding.tvBackupProgressSubtitle.text = if (state.totalCount > 0) {
+                "${state.doneCount} of ${state.totalCount} items backed up"
+            } else "Waiting for eligible photos and videos"
         }
     }
 
     private fun refreshQueue() {
         val context = context ?: return
-        if (!SyncNodePreferences.isPaired(context)) {
-            binding.headerBackupQueue.visibility = View.GONE
-            binding.rvBackupQueue.visibility = View.GONE
-            return
-        }
-
-        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            val syncRepo = SyncRepository.getInstance(context)
-            val queueItems = syncRepo.getQueueItems(30)
-            val hasFailed = queueItems.any { it.status == "FAILED" }
-
-            withContext(Dispatchers.Main) {
-                if (_binding == null) return@withContext
-                if (queueItems.isEmpty()) {
-                    binding.headerBackupQueue.visibility = View.GONE
-                    binding.rvBackupQueue.visibility = View.GONE
-                } else {
-                    binding.headerBackupQueue.visibility = View.VISIBLE
-                    binding.rvBackupQueue.visibility = View.VISIBLE
-                    binding.btnRetryAllFailed.visibility = if (hasFailed) View.VISIBLE else View.GONE
-                    queueAdapter.submitList(queueItems)
-                }
-            }
-        }
-    }
-
-    private fun refreshServerFolders() {
-        val context = context ?: return
         if (!SyncNodePreferences.isPaired(context)) return
-
-        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            val syncRepo = SyncRepository.getInstance(context)
-            val result = syncRepo.fetchDeviceFolders()
-            withContext(Dispatchers.Main) {
-                if (_binding == null) return@withContext
-                result.onSuccess { folders ->
-                    folderAdapter.submitList(folders)
-                }.onFailure {
-                    // If node offline or error, show monitored local folder defaults
-                    val defaults = listOf(
-                        ServerFolderInfo("Camera", 0, 0L),
-                        ServerFolderInfo("Screenshots", 0, 0L)
-                    )
-                    folderAdapter.submitList(defaults)
-                }
+        queueJob?.cancel()
+        queueJob = viewLifecycleOwner.lifecycleScope.launch {
+            val repo = SyncRepository.getInstance(context)
+            val (items, total) = repo.getQueuePreview(queueLimit)
+            val currentBinding = _binding ?: return@launch
+            val expanded = queueLimit > 3
+            currentBinding.headerBackupQueue.visibility = if (total > 0) View.VISIBLE else View.GONE
+            currentBinding.rvBackupQueue.visibility = if (items.isNotEmpty()) View.VISIBLE else View.GONE
+            currentBinding.btnRetryAllFailed.visibility = if (total > 0 && repo.syncState.value.failedCount > 0) View.VISIBLE else View.GONE
+            currentBinding.btnViewBackupQueue.visibility = if (total > items.size) View.VISIBLE else View.GONE
+            currentBinding.btnViewBackupQueue.text = if (expanded) {
+                getString(R.string.backup_queue_more, total - items.size)
+            } else {
+                getString(R.string.backup_queue_view, total)
             }
+            currentBinding.btnCollapseBackupQueue.visibility = if (expanded && total > 3) View.VISIBLE else View.GONE
+            if (total <= 3) queueLimit = 3
+            queueAdapter.submitList(items)
         }
     }
 
@@ -604,9 +631,12 @@ class BackupFragment : Fragment() {
         val fpSnippet = if (pairedNode.tlsFingerprint.isNotEmpty()) "\nTLS: ${pairedNode.tlsFingerprint.take(23)}..." else ""
         val stateDesc = when (lastObservedConnectionState) {
             is ConnectionState.Connected -> "Online (Ready to sync)"
-            is ConnectionState.ReachableAuthNeeded -> "Reachable (Auth token required)"
-            is ConnectionState.Unreachable -> "Offline / Unreachable"
-            else -> "Not configured"
+            ConnectionState.ReachableAuthNeeded -> "Pair this phone again"
+            ConnectionState.StorageUnavailable -> "Backup drive unavailable"
+            ConnectionState.AccessDenied -> "Access denied"
+            ConnectionState.Checking -> "Checking connection"
+            is ConnectionState.Unreachable -> "Offline"
+            ConnectionState.NotConfigured -> "Not configured"
         }
 
         AlertDialog.Builder(context)
@@ -635,29 +665,23 @@ class BackupFragment : Fragment() {
     private fun testNodeConnection(pairedNode: com.example.piphotos.sync.PairedNode) {
         val context = context ?: return
         Toast.makeText(context, "Probing ${pairedNode.nodeName}...", Toast.LENGTH_SHORT).show()
-        val client = PiHttpClient.getInstance(context)
         viewLifecycleOwner.lifecycleScope.launch {
-            val res = client.getStatus(
-                endpointUrl = pairedNode.endpointUrl,
-                authToken = pairedNode.authToken,
-                expectedFingerprint = pairedNode.tlsFingerprint.ifEmpty { null }
-            )
-            if (res.isSuccess) {
-                val status = res.getOrThrow()
-                val freeGb = status.diskFree / (1024 * 1024 * 1024.0)
-                val quotaGb = status.userQuota / (1024 * 1024 * 1024.0)
-                SyncNodePreferences.updateLastSeen(context)
-                connectionMonitor?.checkNow()
-                Toast.makeText(
-                    context,
-                    "Connected! Free disk: ${String.format(Locale.US, "%.1f", freeGb)} GB, Quota: ${String.format(Locale.US, "%.1f", quotaGb)} GB",
-                    Toast.LENGTH_LONG
-                ).show()
+            val monitor = connectionMonitor ?: return@launch
+            val status = monitor.checkNow()
+            val message = if (status != null) {
+                "Vault connected. ${QuotaStateManager.formatBytes(status.availableBytes)} available for backup."
             } else {
-                connectionMonitor?.checkNow()
-                val err = res.exceptionOrNull()?.localizedMessage ?: "Connection failed"
-                Toast.makeText(context, "Node unreachable: $err", Toast.LENGTH_LONG).show()
+                when (monitor.connectionState.value) {
+                    ConnectionState.Connected -> "Vault connected"
+                    ConnectionState.ReachableAuthNeeded -> "Pair this phone again to regain access."
+                    ConnectionState.StorageUnavailable -> "Reconnect the backup drive."
+                    ConnectionState.AccessDenied -> "Ask the vault owner to check your access."
+                    ConnectionState.Checking -> "Connection interrupted. Try again in a moment."
+                    ConnectionState.NotConfigured -> "Set up a storage vault first."
+                    is ConnectionState.Unreachable -> "Could not reach the vault."
+                }
             }
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -701,19 +725,31 @@ class BackupFragment : Fragment() {
 
         fun bind(item: SyncLedgerEntity) {
             val context = binding.root.context
-            binding.tvQueueFileName.text = "media_${item.mediaId}"
-            val formattedSize = formatBytes(item.size)
+            val media = LocalMediaIndex.getInstance(context).getItem(item.mediaId)
+                ?.takeIf { it.generationModified == item.generation }
+            val fileIcon = if (media?.isVideo == true) R.drawable.ic_play_arrow else R.drawable.ic_nav_photos
+            binding.ivFileType.load(media?.contentUri) {
+                placeholder(fileIcon)
+                fallback(fileIcon)
+                error(fileIcon)
+                crossfade(false)
+            }
+            binding.tvQueueFileName.text = item.displayName?.takeIf { it.isNotBlank() }
+                ?: media?.displayName?.takeIf { it.isNotBlank() }
+                ?: if (media?.isVideo == true) "Unnamed video" else "Unnamed media"
+            val formattedSize = listOfNotNull(item.folderName?.takeIf { it.isNotBlank() }, formatBytes(item.size)).joinToString(" · ")
 
             when (item.status) {
                 "UPLOADING" -> {
-                    binding.tvQueueDetails.text = "$formattedSize · Streaming..."
+                    val progress = if (item.size > 0) (100.0 * item.partOffset / item.size).toInt().coerceIn(0, 99) else 0
+                    binding.tvQueueDetails.text = "$formattedSize · $progress% sent"
                     binding.tvQueueStatusBadge.text = "UPLOADING"
                     binding.tvQueueStatusBadge.setTextColor(ContextCompat.getColor(context, R.color.primary_blue))
                     binding.btnQueueRetry.visibility = View.GONE
                 }
                 "HASHING" -> {
-                    binding.tvQueueDetails.text = "$formattedSize · Calculating SHA-256"
-                    binding.tvQueueStatusBadge.text = "HASHING"
+                    binding.tvQueueDetails.text = "$formattedSize · Preparing for backup"
+                    binding.tvQueueStatusBadge.text = "Preparing"
                     binding.tvQueueStatusBadge.setTextColor(ContextCompat.getColor(context, R.color.status_amber))
                     binding.btnQueueRetry.visibility = View.GONE
                 }
@@ -724,16 +760,23 @@ class BackupFragment : Fragment() {
                     binding.btnQueueRetry.visibility = View.GONE
                 }
                 "FAILED" -> {
-                    val err = item.lastError ?: "Upload error"
+                    val err = item.lastError?.let { message ->
+                        when {
+                            "upload_in_progress" in message -> "Waiting for the vault to finish the earlier transfer."
+                            message.contains("HTTP", ignoreCase = true) -> "The vault could not accept this file."
+                            else -> message
+                        }
+                    } ?: "Upload error"
                     binding.tvQueueDetails.text = "$formattedSize · $err"
-                    binding.tvQueueStatusBadge.text = "FAILED"
+                    binding.tvQueueStatusBadge.text = "Needs attention"
                     binding.tvQueueStatusBadge.setTextColor(ContextCompat.getColor(context, R.color.status_red))
                     binding.btnQueueRetry.visibility = View.VISIBLE
                     binding.btnQueueRetry.setOnClickListener { onRetryItem(item) }
                 }
                 else -> {
-                    binding.tvQueueDetails.text = "$formattedSize · Waiting in queue"
-                    binding.tvQueueStatusBadge.text = "PENDING"
+                    val reason = item.lastError ?: "Waiting in queue"
+                    binding.tvQueueDetails.text = "$formattedSize · $reason"
+                    binding.tvQueueStatusBadge.text = "Queued"
                     binding.tvQueueStatusBadge.setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
                     binding.btnQueueRetry.visibility = View.GONE
                 }
@@ -741,60 +784,9 @@ class BackupFragment : Fragment() {
         }
     }
 
-    private class ServerFolderAdapter : RecyclerView.Adapter<ServerFolderViewHolder>() {
-        private var items: List<ServerFolderInfo> = emptyList()
-
-        fun submitList(newItems: List<ServerFolderInfo>) {
-            items = newItems
-            notifyDataSetChanged()
-        }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ServerFolderViewHolder {
-            val binding = ItemServerFolderBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-            return ServerFolderViewHolder(binding)
-        }
-
-        override fun onBindViewHolder(holder: ServerFolderViewHolder, position: Int) {
-            holder.bind(items[position])
-        }
-
-        override fun getItemCount(): Int = items.size
-    }
-
-    private class ServerFolderViewHolder(
-        private val binding: ItemServerFolderBinding
-    ) : RecyclerView.ViewHolder(binding.root) {
-
-        fun bind(folder: ServerFolderInfo) {
-            val context = binding.root.context
-            binding.tvServerFolderName.text = folder.name
-            val bytesStr = formatBytes(folder.totalBytes)
-            binding.tvServerFolderMetrics.text = "${folder.itemCount} items · $bytesStr on node"
-
-            val iconRes = when {
-                folder.name.contains("Camera", ignoreCase = true) -> R.drawable.ic_camera
-                folder.name.contains("Screenshot", ignoreCase = true) -> R.drawable.ic_phone
-                else -> R.drawable.ic_nav_photos
-            }
-            binding.ivServerFolderIcon.setImageResource(iconRes)
-
-            val isMonitored = when {
-                folder.name.equals("Camera", ignoreCase = true) -> BackupPreferences.isCameraFolderEnabled(context)
-                folder.name.equals("Screenshots", ignoreCase = true) -> BackupPreferences.isScreenshotsFolderEnabled(context)
-                else -> true
-            }
-
-            binding.tvFolderStatus.text = if (isMonitored) "Monitored" else "Paused"
-            binding.tvFolderStatus.setTextColor(
-                ContextCompat.getColor(context, if (isMonitored) R.color.text_secondary else R.color.text_tertiary)
-            )
-            binding.dotFolderStatus.backgroundTintList = ColorStateList.valueOf(
-                ContextCompat.getColor(context, if (isMonitored) R.color.primary_blue else R.color.text_tertiary)
-            )
-        }
-    }
-
     override fun onDestroyView() {
+        queueJob?.cancel()
+        queueLimit = 3
         super.onDestroyView()
         _binding = null
     }

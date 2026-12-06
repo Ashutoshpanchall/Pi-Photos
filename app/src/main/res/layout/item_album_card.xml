@@ -13,7 +13,8 @@
         android:layout_width="match_parent"
         android:layout_height="160dp"
         android:scaleType="centerInside"
-        android:background="@color/surface_card"
+        android:background="@drawable/bg_album_cover"
+        android:clipToOutline="true"
         android:src="@drawable/ic_nav_folders" />
 
     <TextView
@@ -32,7 +33,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
-        android:textColor="@color/text_tertiary"
+        android:textColor="@color/section_detail"
         android:textSize="13sp" />
 </LinearLayout>
 

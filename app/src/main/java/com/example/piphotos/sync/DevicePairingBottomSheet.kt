@@ -336,6 +336,7 @@ class DevicePairingBottomSheet(
                         deviceId = node.deviceId,
                         serverId = node.serverId
                     )
+                    SyncRepository.getInstance(context).fetchUserProfile()
                     MediaSyncWorker.schedulePeriodicSync(context)
                     MediaSyncWorker.enqueueImmediateSync(context)
 

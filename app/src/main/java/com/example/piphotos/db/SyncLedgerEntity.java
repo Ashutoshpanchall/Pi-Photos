@@ -16,6 +16,14 @@ import androidx.room.PrimaryKey;
 )
 public class SyncLedgerEntity {
 
+    @Nullable
+    @ColumnInfo(name = "display_name")
+    public String displayName;
+
+    @Nullable
+    @ColumnInfo(name = "folder_name")
+    public String folderName;
+
     @PrimaryKey
     @ColumnInfo(name = "media_id")
     public long mediaId;

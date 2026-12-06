@@ -24,6 +24,8 @@ import com.example.piphotos.media.DebugStatsLauncher
 import com.example.piphotos.media.IndexState
 import com.example.piphotos.media.LocalMediaIndex
 import com.example.piphotos.media.LocalMediaItem
+import com.example.piphotos.media.LiquidGlass
+import com.example.piphotos.media.GlassStyle
 import com.example.piphotos.media.TimelineCategoryFilter
 import com.example.piphotos.media.TimelineGroupMode
 import com.example.piphotos.media.TimelineStateMachine
@@ -42,6 +44,7 @@ class TimelineFragment : Fragment() {
     private var lastRenderedRevision: Long = -1L
     private var filterJob: Job? = null
     private var activeSearchQuery: String = ""
+    private var navigationOverlap = 0
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -81,6 +84,11 @@ class TimelineFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        LiquidGlass.apply(binding.glassHeader, binding.timelineBackdrop, style = GlassStyle.TOP_EDGE)
+        LiquidGlass.insetHeaderControls(binding.timelineControls)
+        listOf(binding.bannerPartialAccess, binding.glassHeader).forEach { edge ->
+            edge.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGlassInsets() }
+        }
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, backPressedCallback)
 
         setupTopHeader()
@@ -91,6 +99,21 @@ class TimelineFragment : Fragment() {
         setupEmptyState()
         setupTimelineView()
         observeMediaIndex()
+    }
+
+    internal fun setNavigationOverlap(inset: Int) {
+        navigationOverlap = inset
+        updateGlassInsets()
+    }
+
+    private fun updateGlassInsets() {
+        val current = _binding ?: return
+        val top = if (current.bannerPartialAccess.visibility == View.VISIBLE) {
+            current.bannerPartialAccess.bottom
+        } else {
+            current.glassHeader.bottom
+        }
+        current.timelineView.setGlassInsets(top, navigationOverlap)
     }
 
     override fun onResume() {

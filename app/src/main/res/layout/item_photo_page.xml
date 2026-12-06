@@ -5,29 +5,38 @@
     android:layout_height="match_parent"
     android:background="@color/black">
 
-    <!-- Square-edged image view, uncropped, aspect ratio preserved, black letterboxing -->
-    <com.example.piphotos.ZoomableImageView
-        android:id="@+id/zoomImageView"
+    <com.example.piphotos.media.GlassBackdrop
+        android:id="@+id/pageBackdrop"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent">
 
-    <!-- Video Poster Frame: Instant thumbnail display so user never sees a black box -->
-    <ImageView
-        android:id="@+id/ivVideoPoster"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:scaleType="fitCenter"
-        android:visibility="gone"
-        android:contentDescription="@null" />
+        <com.example.piphotos.ZoomableImageView
+            android:id="@+id/zoomImageView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
 
-    <!-- Video PlayerView: fit mode, square edges, no rounded corners -->
-    <androidx.media3.ui.PlayerView
-        android:id="@+id/playerView"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:visibility="gone"
-        app:use_controller="false"
-        app:resize_mode="fit" />
+        <androidx.media3.ui.PlayerView
+            android:id="@+id/playerView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone"
+            app:use_controller="false"
+            app:resize_mode="fit" />
+
+        <ViewStub
+            android:id="@+id/glassPlayerStub"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout="@layout/view_glass_player" />
+
+        <ImageView
+            android:id="@+id/ivVideoPoster"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+    </com.example.piphotos.media.GlassBackdrop>
 
     <!-- Video Center Controls & Buffering Overlay: Visible when item is a video -->
     <androidx.constraintlayout.widget.ConstraintLayout

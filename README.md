@@ -18,8 +18,8 @@
 ## What you can do
 
 - **Browse on your phone.** View photos and videos in a timeline, open folders and albums, and mark favourites. The gallery works offline on Android 11 and later.
-- **Back up selected folders.** Pair with a storage node on your home network. Uploads resume after an interruption and skip files already backed up.
-- **Retrieve your files.** Browse and download backed-up media from the app. Copies on the storage node are kept in ordinary folders.
+- **Back up selected folders.** Pair with a storage node on your home network. PiPhotos checks whether the remaining backup fits before uploading. You can pause and resume transfers, and files already on the vault are skipped.
+- **Retrieve your files.** Browse backed-up folders across your paired devices, swipe through photos, play videos, and download originals. The storage node keeps copies in ordinary folders.
 
 ## Quick start
 
@@ -41,7 +41,25 @@ Use a computer with Python 3.10–3.14 and enough free space for your library. C
 .\server\run.ps1
 ```
 
-**Linux, Raspberry Pi, or macOS**
+**Raspberry Pi**
+
+On the Pi, install the prerequisites if needed:
+
+```sh
+sudo apt update && sudo apt install -y curl git python3 python3-venv
+```
+
+Then run the installer from the Pi's terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Ashutoshpanchall/Pi-Photos/main/install/install.sh -o piphotos-install.sh && sh piphotos-install.sh
+```
+
+Choose the system card or a mounted USB drive and set a storage limit. After the service starts, scan the terminal QR code from **Backup** in the app. See the [Raspberry Pi setup guide](docs/SERVER_SETUP.md#raspberry-pi) for storage and existing installations.
+
+If you already run PiPhotos from source on the Pi, stop the foreground server and run `bash server/run.sh --enable-at-boot` from the project directory. Pass the same `--data-dir` if you used one before. The service opens your existing vault at boot, including its backups and pairings.
+
+**Linux or macOS (run from source)**
 
 ```sh
 bash server/run.sh
@@ -59,14 +77,15 @@ For a pairing failure, confirm both devices are on the same network and that the
 
 ## Windows desktop preview
 
-The [Windows desktop preview branch](https://github.com/Ashutoshpanchall/Pi-Photos/tree/feature/windows-desktop-platform#windows-desktop-preview) has a setup wizard, desktop gallery, PC import, export, recovery tools, and the Android Liquid Glass UI. Installer packaging has been exercised locally. Interactive desktop checks and release publication are pending.
+The [Windows desktop preview branch](https://github.com/Ashutoshpanchall/Pi-Photos/tree/feature/windows-desktop-platform#windows-desktop-preview) has a setup wizard, desktop gallery, PC import, export, and recovery tools. Installer packaging has been exercised locally. Interactive desktop checks and release publication are pending.
 
 ## Project status
 
 | Area | Where it stands |
 | --- | --- |
-| Android gallery and storage node | Gallery, pairing, resumable uploads, and multi-user storage implemented |
-| Windows desktop and Android Liquid Glass | Available from source on the [preview branch](https://github.com/Ashutoshpanchall/Pi-Photos/tree/feature/windows-desktop-platform) |
+| Android app | Offline gallery with Liquid Glass, resumable backups, capacity checks, and a vault media viewer |
+| Raspberry Pi storage node | Boot service, existing vault reuse, and owner and member storage |
+| Windows desktop app | Available from source on the [preview branch](https://github.com/Ashutoshpanchall/Pi-Photos/tree/feature/windows-desktop-platform) |
 | Public downloads | Android APK and Windows installer releases pending |
 | Physical device testing | Phone-to-Raspberry-Pi end-to-end testing pending |
 

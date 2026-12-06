@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import com.example.piphotos.databinding.ItemNodeUserBinding
 import com.example.piphotos.databinding.SheetStorageDistributionBinding
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import com.example.piphotos.media.LiquidGlass
 
 class StorageDistributionBottomSheet(
     private val onUpdated: () -> Unit
@@ -29,6 +30,7 @@ class StorageDistributionBottomSheet(
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        LiquidGlass.apply(view)
         bindData()
 
         binding.btnStrategyEqual.setOnClickListener {

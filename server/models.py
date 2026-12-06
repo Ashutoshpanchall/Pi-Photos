@@ -89,6 +89,13 @@ class CheckUploadResponse(BaseModel):
     partial: dict[str, int]
 
 
+class VaultFolderInfo(BaseModel):
+    name: str
+    item_count: int
+    total_bytes: int
+    cover_file_id: int
+
+
 class FolderInfo(BaseModel):
     name: str
     item_count: int

@@ -20,6 +20,7 @@ import com.example.piphotos.databinding.ItemAlbumCardBinding
 import com.example.piphotos.db.AlbumsRepository
 import com.example.piphotos.db.RoomAlbum
 import com.example.piphotos.media.LocalMediaIndex
+import com.example.piphotos.media.LiquidGlass
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -39,6 +40,7 @@ class AlbumsFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        LiquidGlass.applySection(binding.headerAlbums, binding.glassScrollContent)
 
         // Hide Encrypted Vault row completely until dedicated Vault phase
         binding.rowVault.visibility = View.GONE

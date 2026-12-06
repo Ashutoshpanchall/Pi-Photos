@@ -43,7 +43,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_centerInParent="true"
-                android:text="Backup Activity Log"
+                android:text="Backup history"
                 android:textColor="@color/text_primary"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -76,7 +76,7 @@
             android:id="@+id/tvLogSummaryTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Sync Ledger Summary"
+            android:text="On this phone"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -86,7 +86,6 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="0 files backed up · 0 B transferred"
             android:textColor="@color/text_primary"
             android:textSize="16sp"
             android:textStyle="bold" />

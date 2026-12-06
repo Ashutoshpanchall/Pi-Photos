@@ -10,6 +10,7 @@ import sqlite3
 import tempfile
 import time
 from datetime import datetime, timezone, timedelta
+from io import BytesIO
 from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
@@ -18,6 +19,69 @@ from auth import create_bearer_token, hash_token
 from database import Database, TokenRow
 import main
 from piphotos_server.backup import create_database_backup, restore_database_backup
+
+
+def test_account_folders_include_old_devices_and_exclude_other_users(test_env):
+    db = test_env["db"]
+    owner = test_env["owner"]
+    member = test_env["member"]
+    old_phone = db.create_device(owner.id, "Old phone", "Test", "old")
+    phone = db.create_device(owner.id, "Current phone", "Test", "current")
+    other = db.create_device(member.id, "Other phone", "Test", "other")
+    cover = db.insert_file(owner.id, old_phone.id, "Camera", "older.jpg", "a" * 64, 100, None)
+    db.insert_file(member.id, other.id, "Private", "private.jpg", "b" * 64, 100, None)
+    token = create_bearer_token()
+    db.store_token(hash_token(token), owner.id, phone.id, role="backup")
+    headers = {"Authorization": f"Bearer {token}"}
+    client = TestClient(main.app)
+    response = client.get("/api/v1/folders", headers=headers)
+    assert response.status_code == 200
+    assert response.json() == [{"name": "Camera", "item_count": 1, "total_bytes": 100, "cover_file_id": cover.id}]
+    assert client.get("/api/v1/folders", params={"device_id": phone.id}, headers=headers).json() == []
+
+
+def test_vault_thumbnail_uses_account_access_and_rejects_other_users(test_env):
+    from PIL import Image
+
+    db = test_env["db"]
+    owner = test_env["owner"]
+    member = test_env["member"]
+    old_device = db.create_device(owner.id, "Old phone", "Test", "old")
+    new_device = db.create_device(owner.id, "New phone", "Test", "new")
+    other_device = db.create_device(member.id, "Other phone", "Test", "other")
+    file = db.insert_file(owner.id, old_device.id, "Camera", "older.jpg", "c" * 64, 1024, None)
+    folder = main.storage.folder_dir(owner.slug, old_device.slug, "Camera")
+    folder.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (800, 600), color="steelblue").save(folder / file.relative_path)
+
+    owner_token = create_bearer_token()
+    db.store_token(hash_token(owner_token), owner.id, new_device.id, role="backup")
+    member_token = create_bearer_token()
+    db.store_token(hash_token(member_token), member.id, other_device.id, role="backup")
+    client = TestClient(main.app)
+    path = f"/api/v1/files/{file.id}/thumbnail"
+    response = client.get(path, headers={"Authorization": f"Bearer {owner_token}"})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    with Image.open(BytesIO(response.content)) as thumbnail:
+        assert thumbnail.size == (320, 240)
+    assert client.get(path, headers={"Authorization": f"Bearer {member_token}"}).status_code == 404
+
+
+def test_owner_devices_grants_management_to_existing_token(test_env, monkeypatch):
+    from piphotos_server.cli import main as cli_main
+    from piphotos_server.control import ServerController
+
+    monkeypatch.setattr(ServerController, "is_running", lambda self: False)
+    db = test_env["db"]
+    owner = test_env["owner"]
+    phone = db.create_device(owner.id, "Owner phone", "Test", "recovery")
+    token_hash = hash_token(create_bearer_token())
+    db.store_token(token_hash, owner.id, phone.id, role="backup")
+
+    code = cli_main(["owner-devices", "--data-dir", str(test_env["data_dir"]), "--grant-manage", phone.id])
+    assert code == 0
+    assert db.lookup_token(token_hash).role == "manage"
 
 
 @pytest.fixture

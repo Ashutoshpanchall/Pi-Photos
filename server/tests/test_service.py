@@ -46,6 +46,11 @@ class TestServiceTemplates:
         # User unit should NOT have User=piphotos
         assert "User=piphotos" not in content
 
+    def test_source_service_keeps_existing_vault_and_imports_from_checkout(self, dummy_paths, tmp_path):
+        content = render_systemd_service(dummy_paths, source_dir=tmp_path)
+        assert f'WorkingDirectory="{tmp_path}"' in content
+        assert f'--data-dir "{dummy_paths.data_dir}"' in content
+
     def test_systemd_system_service_hardened(self, dummy_paths):
         content = render_systemd_service(dummy_paths, is_system=True, python_bin="/usr/bin/python3")
         assert "User=piphotos" in content

@@ -689,7 +689,7 @@ class Database:
         if device_id:
             query += " AND device_id = ?"
             params.append(device_id)
-        if folder:
+        if folder is not None:
             query += " AND folder = ?"
             params.append(folder)
         query += " ORDER BY id DESC LIMIT ? OFFSET ?"
@@ -812,6 +812,19 @@ class Database:
                 FolderStats(r["folder"], r["cnt"], r["total"])
                 for r in cur.fetchall()
             ]
+
+    def account_folder_stats(self, user_id: str, device_id: Optional[str] = None) -> list[dict]:
+        query = """SELECT folder AS name, COUNT(*) AS item_count, SUM(size) AS total_bytes,
+                          MAX(id) AS cover_file_id
+                   FROM files WHERE user_id = ?"""
+        params = [user_id]
+        if device_id:
+            query += " AND device_id = ?"
+            params.append(device_id)
+        query += " GROUP BY folder ORDER BY folder COLLATE NOCASE, folder"
+        with self._cursor() as cur:
+            cur.execute(query, params)
+            return [dict(row) for row in cur.fetchall()]
 
     # -- partial uploads -----------------------------------------------------
 

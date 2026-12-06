@@ -141,6 +141,18 @@ if not BASH_BIN and Path(r"C:\Program Files\Git\bin\bash.exe").is_file():
 class TestInstallerScripts:
     """Dry-run verification of install.sh and install.ps1."""
 
+    def test_install_sh_reports_requested_capacity(self):
+        if not BASH_BIN:
+            pytest.skip("Bash shell not available on this host")
+        script = Path(__file__).resolve().parents[2] / "install" / "install.sh"
+        result = subprocess.run(
+            [BASH_BIN, "-c", f'TARGET_OS=Linux sh "{script.as_posix()}" --dry-run --capacity 4GiB'],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        assert "Allocation:    4GiB" in result.stdout
+
     @pytest.mark.skipif(PWSH_BIN is None or sys.platform != "win32", reason="PowerShell installer tests are for Windows")
     def test_install_ps1_dry_run(self):
         script_path = Path(__file__).parent.parent.parent / "install" / "install.ps1"

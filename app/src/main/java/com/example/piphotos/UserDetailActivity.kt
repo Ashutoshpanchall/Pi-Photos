@@ -91,7 +91,7 @@ class UserDetailActivity : AppCompatActivity() {
         val fp = SyncNodePreferences.getTlsFingerprint(this)
 
         if (serverUrl.isEmpty() || authToken.isEmpty()) {
-            loadMockUserData()
+            showUserUnavailable()
             return
         }
 
@@ -104,10 +104,10 @@ class UserDetailActivity : AppCompatActivity() {
                     bindAdminUser(found)
                     loadDevices(serverUrl, authToken, fp)
                 } else {
-                    loadMockUserData()
+                    showUserUnavailable()
                 }
             }.onFailure {
-                loadMockUserData()
+                showUserUnavailable()
             }
         }
     }
@@ -240,37 +240,11 @@ class UserDetailActivity : AppCompatActivity() {
 
         binding.tvUserStatPhotos.text = user.fileCount.toString()
         binding.tvUserStatVideos.text = user.devicesCount.toString()
-        binding.tvUserStatVault.text = "1"
     }
 
-    private fun loadMockUserData() {
-        val user = NodeRepository.getUser(userId) ?: run {
-            finish()
-            return
-        }
-        binding.tvUserDetailName.text = user.name
-        binding.tvUserDetailInitials.text = user.initials
-        binding.tvUserDetailUsername.text = "${user.username} · ${user.email}"
-        binding.tvUserDetailRoleBadge.text = "${user.role} Account"
-
-        val isAdmin = user.role.equals("Admin", ignoreCase = true) || user.id == "u1"
-        if (isAdmin) {
-            binding.layoutAdminProtectedNotice.visibility = View.VISIBLE
-            binding.btnDeleteUser.isEnabled = false
-            binding.btnDeleteUser.alpha = 0.5f
-        } else {
-            binding.layoutAdminProtectedNotice.visibility = View.GONE
-            binding.btnDeleteUser.isEnabled = true
-            binding.btnDeleteUser.alpha = 1.0f
-        }
-
-        binding.tvUserDetailUsed.text = String.format(Locale.US, "%.1f GB used", user.usedGB)
-        binding.tvUserDetailLimit.text = String.format(Locale.US, "%.1f GB Quota", user.quotaGB)
-        val remaining = maxOf(0.0, user.quotaGB - user.usedGB)
-        binding.tvUserDetailAvailable.text = String.format(Locale.US, "%.1f GB remaining", remaining)
-        val pct = if (user.quotaGB > 0) ((user.usedGB / user.quotaGB) * 100).toInt() else 0
-        binding.tvUserDetailPercent.text = "$pct% used"
-        binding.pbUserDetail.progress = pct
+    private fun showUserUnavailable() {
+        Toast.makeText(this, "Vault user details unavailable", Toast.LENGTH_SHORT).show()
+        finish()
     }
 
     private fun showRenameDialog() {

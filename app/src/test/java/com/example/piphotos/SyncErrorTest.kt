@@ -68,4 +68,10 @@ class SyncErrorTest {
         assertTrue(err.canRetry)
         assertEquals(500, (err as SyncError.ServerError).code)
     }
+
+    @Test
+    fun uploadAlreadyInProgressCanRetryAndMissingDriveCanRecover() {
+        assertEquals(SyncError.UploadInProgress, SyncError.fromThrowable(HttpException(409, "busy", "upload_in_progress")))
+        assertEquals(SyncError.StorageUnavailable, SyncError.fromThrowable(HttpException(503, "drive missing", "storage_offline")))
+    }
 }

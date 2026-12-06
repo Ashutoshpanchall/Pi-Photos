@@ -131,7 +131,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_alignParentEnd="true"
-                    android:text="301.9 GB Free"
+                    android:text=""
                     android:textColor="@color/status_green"
                     android:textSize="12sp"
                     android:textStyle="bold" />

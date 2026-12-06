@@ -62,6 +62,10 @@ def parse_size_to_bytes(size_str: str) -> int:
     """Parse human readable size string (e.g. 79GB, 500MB, 1.5TB, 1048576) into integer bytes."""
     s = size_str.strip().upper()
     units = {
+        "TIB": 1024**4,
+        "GIB": 1024**3,
+        "MIB": 1024**2,
+        "KIB": 1024,
         "TB": 1024**4,
         "T": 1024**4,
         "GB": 1024**3,
@@ -116,6 +120,17 @@ def cmd_version(args: argparse.Namespace) -> int:
 def cmd_setup(args: argparse.Namespace) -> int:
     """Initialize server data directory, config, certificates, database, and admin token."""
     paths: ServerPaths = resolve_paths(data_dir=args.data_dir, storage_dir=args.storage_dir)
+    if getattr(args, "keep_storage", False) and paths.config_path.is_file():
+        existing = resolve_paths(data_dir=paths.data_dir)
+        if paths.storage_dir != existing.storage_dir:
+            print("An existing vault uses a different backup directory. Keep the existing path during installation.",
+                  file=sys.stderr)
+            return 1
+        marker = paths.storage_dir / ".piphotos-storage"
+        if not marker.is_file():
+            print(f"Existing backup drive is unavailable at {paths.storage_dir}. Reconnect it and rerun setup.",
+                  file=sys.stderr)
+            return 1
     paths.ensure_dirs()
 
     # 1. Config file
@@ -139,14 +154,30 @@ def cmd_setup(args: argparse.Namespace) -> int:
     import shutil
     try:
         usage = shutil.disk_usage(paths.storage_dir)
-        default_alloc = int(usage.free * 0.90)
-    except Exception:
-        default_alloc = 100 * 1024 * 1024 * 1024
+        default_alloc = min(int(usage.free * 0.90), max(0, usage.free - usage.total // 10))
+    except OSError as exc:
+        print(f"Cannot measure storage at {paths.storage_dir}: {exc}", file=sys.stderr)
+        return 1
 
-    if "node_allocation_bytes" not in cfg:
+    capacity = getattr(args, "capacity", None)
+    if capacity:
+        try:
+            requested = parse_size_to_bytes(capacity)
+        except (ValueError, OverflowError):
+            print("Invalid storage limit. Use a size such as 4GiB.", file=sys.stderr)
+            return 1
+        from database import Database
+
+        used = Database(paths.db_path).total_storage_used() if paths.db_path.is_file() else 0
+        available = max(0, usage.free - usage.total // 10)
+        if requested <= 0 or requested < used or requested > used + available:
+            print("The storage limit must cover existing backups and fit the drive's usable space.", file=sys.stderr)
+            return 1
+        cfg["node_allocation_bytes"] = requested
+    elif "node_allocation_bytes" not in cfg:
         cfg["node_allocation_bytes"] = default_alloc
     if "default_quota" not in cfg:
-        cfg["default_quota"] = 50 * 1024 * 1024 * 1024  # 50 GB preset for invited members
+        cfg["default_quota"] = min(50 * 1024**3, cfg["node_allocation_bytes"])
 
     with open(paths.config_path, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
@@ -566,6 +597,29 @@ def cmd_restore(args: argparse.Namespace) -> int:
         return 1
 
 
+def cmd_owner_devices(args: argparse.Namespace) -> int:
+    """List owner devices or explicitly grant management to an existing pairing."""
+    from .control import ControlError, ServerController
+
+    controller = ServerController(data_dir=args.data_dir)
+    owner = next((user for user in controller.list_users() if user["role"] == "owner"), None)
+    if owner is None:
+        raise ControlError("This vault has no owner account.")
+    devices = controller.list_devices(owner["id"])
+    if args.grant_manage:
+        device = next((item for item in devices if item["id"] == args.grant_manage), None)
+        if device is None:
+            raise ControlError("That device is not paired with the owner account.")
+        controller.set_device_role(owner["id"], device["id"], "manage")
+        print(f"Management granted to {device['name']} ({device['id']}).")
+    elif not devices:
+        print("No owner devices are paired.")
+    else:
+        for device in devices:
+            print(f"{device['id']}  {device['role']}  {device['name']}")
+    return 0
+
+
 def cmd_app(args: argparse.Namespace) -> int:
     """Launch the native desktop GUI."""
     from .gui import launch_gui
@@ -613,6 +667,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_setup = subparsers.add_parser("setup", help="Initial setup or update of data directory and configuration")
     p_setup.add_argument("--yes", "-y", action="store_true", help="Accept default choices without prompts")
     p_setup.add_argument("--data-dir", type=str, default=None, help="Root directory for configs, database, and certs")
+    p_setup.add_argument("--keep-storage", action="store_true", help="Protect an existing vault during installation")
+    p_setup.add_argument("--capacity", help="Maximum backup storage (for example 4GiB)")
     p_setup.add_argument("--storage-dir", type=str, default=None, help="Root directory for photo storage files")
     p_setup.add_argument("--port", type=int, default=None, help="Port to listen on (default: 8443)")
     p_setup.add_argument("--name", type=str, default=None, help="Server display name")
@@ -698,6 +754,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_restore.add_argument("--data-dir", type=str, default=None, help="Data directory")
 
     # app (desktop GUI)
+    p_devices = subparsers.add_parser("owner-devices", help="List paired owner devices or grant management")
+    p_devices.add_argument("--data-dir", type=str, default=None)
+    p_devices.add_argument("--grant-manage", metavar="DEVICE_ID", help="Grant management to this existing owner device")
+
     p_app = subparsers.add_parser("app", help="Launch native desktop GUI application")
     p_app.add_argument("--tray", action="store_true", help="Start minimized to system tray")
     p_app.add_argument("--data-dir", type=str, default=None, help="Data directory")
@@ -746,6 +806,7 @@ def main(args: Optional[list[str]] = None) -> int:
         "set-capacity": cmd_set_capacity,
         "backup": cmd_backup,
         "restore": cmd_restore,
+        "owner-devices": cmd_owner_devices,
         "app": cmd_app,
         "import": cmd_import,
         "rescan": cmd_rescan,
@@ -753,7 +814,12 @@ def main(args: Optional[list[str]] = None) -> int:
 
     handler = handlers.get(parsed.subcommand)
     if handler:
-        return handler(parsed)
+        from .control import ControlError
+        try:
+            return handler(parsed)
+        except ControlError as exc:
+            print(exc.message, file=sys.stderr)
+            return 1
 
     parser.print_help()
     return 1

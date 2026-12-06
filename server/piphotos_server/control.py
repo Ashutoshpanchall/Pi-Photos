@@ -273,23 +273,19 @@ class ServerController:
         cfg = self.get_config()
         reserve_fraction = float(cfg.get("disk_reserve_fraction", 0.10))
 
-        disk_total = 0
-        disk_free = 0
         try:
             usage = shutil.disk_usage(self.paths.storage_dir)
-            disk_total = usage.total
-            disk_free = usage.free
-        except Exception as e:
-            logger.warning("Could not measure disk usage on %s, using defaults: %s", self.paths.storage_dir, e)
-            disk_total = 100 * 1024**3
-            disk_free = 88 * 1024**3
+        except OSError as exc:
+            raise ControlError(f"Cannot measure storage at {self.paths.storage_dir}: {exc}") from exc
+        disk_total = usage.total
+        disk_free = usage.free
 
         reserve_bytes = int(disk_total * reserve_fraction)
         usable_disk = max(0, disk_free - reserve_bytes)
 
         # Configured node allocation
         alloc_cfg = cfg.get("node_allocation_bytes")
-        if alloc_cfg is not None and int(alloc_cfg) > 0:
+        if alloc_cfg is not None:
             allocation_bytes = int(alloc_cfg)
         else:
             allocation_bytes = int(disk_free * 0.90)

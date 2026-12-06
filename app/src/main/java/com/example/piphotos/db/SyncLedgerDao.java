@@ -33,17 +33,26 @@ public interface SyncLedgerDao {
     @Query("SELECT media_id FROM sync_ledger WHERE status = 'DONE'")
     List<Long> getDoneMediaIds();
 
-    @Query("SELECT * FROM sync_ledger WHERE status IN ('UPLOADING', 'HASHING', 'PENDING', 'FAILED', 'PAUSED_QUOTA') ORDER BY CASE status WHEN 'UPLOADING' THEN 1 WHEN 'HASHING' THEN 2 WHEN 'PAUSED_QUOTA' THEN 3 WHEN 'FAILED' THEN 4 ELSE 5 END, media_id DESC LIMIT :limit")
+    @Query("SELECT * FROM sync_ledger WHERE status IN ('UPLOADING', 'HASHING', 'PENDING', 'FAILED', 'PAUSED_QUOTA') ORDER BY CASE status WHEN 'UPLOADING' THEN 1 WHEN 'HASHING' THEN 2 WHEN 'PAUSED_QUOTA' THEN 3 WHEN 'FAILED' THEN 4 ELSE 5 END, media_id ASC LIMIT :limit")
     List<SyncLedgerEntity> getQueueItems(int limit);
 
-    @Query("SELECT * FROM sync_ledger WHERE status IN ('DONE', 'FAILED') ORDER BY CASE WHEN uploaded_at > 0 THEN uploaded_at ELSE media_id END DESC LIMIT :limit")
-    List<SyncLedgerEntity> getRecentActivity(int limit);
+    @Query("SELECT COUNT(*) FROM sync_ledger WHERE status IN ('UPLOADING', 'HASHING', 'PENDING', 'FAILED', 'PAUSED_QUOTA')")
+    int getQueueCount();
 
     @Query("UPDATE sync_ledger SET status = :status, last_error = :lastError WHERE media_id = :mediaId")
     void updateStatus(long mediaId, String status, String lastError);
 
     @Query("UPDATE sync_ledger SET sha256 = :sha256, generation = :generation, status = :status WHERE media_id = :mediaId")
     void updateHash(long mediaId, String sha256, long generation, String status);
+
+    @Query("UPDATE sync_ledger SET status = 'PENDING', attempts = 0, last_error = NULL, uploaded_at = NULL, part_offset = 0")
+    void resetForDestination();
+
+    @Query("UPDATE sync_ledger SET status = 'PENDING' WHERE status IN ('UPLOADING', 'HASHING')")
+    void recoverInterruptedItems();
+
+    @Query("UPDATE sync_ledger SET display_name = :name, folder_name = :folder WHERE media_id = :id")
+    void setMediaLabel(long id, String name, String folder);
 
     @Query("UPDATE sync_ledger SET part_offset = :offset WHERE media_id = :mediaId")
     void updatePartOffset(long mediaId, long offset);
@@ -68,6 +77,9 @@ public interface SyncLedgerDao {
 
     @Query("UPDATE sync_ledger SET status = 'PENDING', last_error = null WHERE status = 'PAUSED_QUOTA'")
     int resumeAllPausedQuota();
+
+    @Query("SELECT COALESCE(SUM(size), 0) FROM sync_ledger WHERE status = 'DONE'")
+    long getCompletedBytes();
 
     @Query("SELECT COUNT(*) FROM sync_ledger WHERE status = 'PAUSED_QUOTA'")
     int getPausedQuotaCount();

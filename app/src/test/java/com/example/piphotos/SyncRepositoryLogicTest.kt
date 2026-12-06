@@ -1,6 +1,8 @@
 package com.example.piphotos
 
 import com.example.piphotos.sync.SyncLedgerState
+import com.example.piphotos.sync.PairedNode
+import com.example.piphotos.sync.SyncNodePreferences
 import com.example.piphotos.sync.SyncRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +10,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SyncRepositoryLogicTest {
+
+    @Test
+    fun backupDestinationStaysStableAcrossAddressChanges() {
+        val node = PairedNode("Vault", "https://vault.local", "", 0L,
+            userId = "owner", deviceId = "phone", serverId = "vault-a")
+        val original = SyncNodePreferences.backupDestinationKey(node)
+
+        assertEquals(original, SyncNodePreferences.backupDestinationKey(node.copy(endpointUrl = "https://vault-new.local")))
+        assertFalse(original == SyncNodePreferences.backupDestinationKey(node.copy(serverId = "vault-b")))
+        assertFalse(original == SyncNodePreferences.backupDestinationKey(node.copy(userId = "member")))
+    }
 
     @Test
     fun percentComplete_computesAccuratePercentage() {

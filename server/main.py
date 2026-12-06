@@ -47,6 +47,7 @@ from models import (
     DiskInfo,
     ErrorResponse,
     FolderInfo,
+    VaultFolderInfo,
     FileInfo,
     MeResponse,
     OffsetMismatchDetail,
@@ -110,8 +111,9 @@ def get_node_allocation_bytes() -> int:
     try:
         usage = shutil.disk_usage(storage.root if "storage" in globals() and storage else ".")
         return int(usage.free * 0.90)
-    except Exception:
-        return 100 * 1024 * 1024 * 1024
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail={"error": "storage_unavailable",
+                                                    "message": "Cannot measure the backup drive."}) from exc
 
 
 def _config() -> dict:
@@ -622,12 +624,28 @@ async def pair_device(req: PairRequest, request: Request) -> PairResponse:
     )
 
 
+def require_backup_drive():
+    if not storage.is_mounted():
+        raise HTTPException(status_code=503, detail={
+            "error": "storage_offline", "message": "Reconnect the backup drive.",
+        })
+
+
+def measure_backup_drive():
+    require_backup_drive()
+    try:
+        return shutil.disk_usage(storage.root)
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail={
+            "error": "storage_unavailable", "message": "Cannot measure the backup drive.",
+        }) from exc
+
+
 @app.get("/api/v1/status")
 async def get_status(authorization: Optional[str] = Header(None)) -> StatusResponse:
     identity = _require_auth(authorization)
 
-    # Disk info
-    disk_usage = shutil.disk_usage(storage.root)
+    disk_usage = measure_backup_drive()
     reserved = int(disk_usage.total * get_disk_reserve_fraction())
 
     # User quota
@@ -690,6 +708,7 @@ async def check_uploads_bulk(
 ) -> CheckUploadResponse:
     """Batch check for existing files and resumable partial upload offsets."""
     identity = _require_auth(authorization)
+    require_backup_drive()
 
     existing = db.check_hashes_exist(identity.user_id, req.hashes)
     partials = db.get_partial_offsets(identity.user_id, req.hashes)
@@ -1061,7 +1080,7 @@ async def get_me(authorization: Optional[str] = Header(None)) -> MeResponse:
     dev = db.get_device(identity.device_id)
     used = db.user_storage_used(identity.user_id)
 
-    disk_usage = shutil.disk_usage(storage.root)
+    disk_usage = measure_backup_drive()
     reserved = int(disk_usage.total * get_disk_reserve_fraction())
     node_alloc = get_node_allocation_bytes()
     node_used = db.total_storage_used()
@@ -1106,6 +1125,16 @@ async def get_file_hashes(
     )
 
 
+@app.get("/api/v1/folders", response_model=list[VaultFolderInfo])
+async def list_vault_folders(
+    device_id: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(None),
+) -> list[dict]:
+    identity = _require_auth(authorization)
+    require_backup_drive()
+    return db.account_folder_stats(identity.user_id, device_id=device_id)
+
+
 @app.get("/api/v1/files")
 async def list_files(
     device_id: Optional[str] = Query(None),
@@ -1115,6 +1144,7 @@ async def list_files(
     authorization: Optional[str] = Header(None),
 ) -> list[FileInfo]:
     identity = _require_auth(authorization)
+    require_backup_drive()
     files = db.list_files_filtered(identity.user_id, device_id=device_id, folder=folder, limit=limit, offset=offset)
     return [
         FileInfo(
@@ -1130,17 +1160,12 @@ async def list_files(
     ]
 
 
-@app.get("/api/v1/files/{file_id}/content")
-async def get_file_content(
-    file_id: int,
-    request: Request,
-    authorization: Optional[str] = Header(None),
-) -> Response:
-    identity = _require_auth(authorization)
+def owned_file_path(identity: AuthIdentity, file_id: int) -> Path:
     file_row = db.get_file(file_id)
     if file_row is None or file_row.user_id != identity.user_id:
         raise HTTPException(status_code=404, detail={"error": "not_found", "message": "File not found"})
 
+    require_backup_drive()
     user = db.get_user(identity.user_id)
     if user is None:
         raise HTTPException(status_code=401)
@@ -1159,6 +1184,50 @@ async def get_file_content(
         else:
             raise HTTPException(status_code=404, detail={"error": "not_found", "message": "File content not found on disk"})
 
+    return file_path
+
+
+_thumbnail_slots = asyncio.Semaphore(2)
+
+
+def read_photo_thumbnail(file_path: Path) -> bytes:
+    from PIL import Image, ImageOps
+
+    with Image.open(file_path) as source:
+        if source.width * source.height > 40_000_000:
+            raise OSError("Image exceeds preview size limit")
+        source.draft("RGB", (320, 320))
+        image = ImageOps.exif_transpose(source)
+        image.thumbnail((320, 320))
+        output = io.BytesIO()
+        image.convert("RGB").save(output, format="JPEG", quality=78)
+        return output.getvalue()
+
+
+@app.get("/api/v1/files/{file_id}/thumbnail")
+async def get_photo_thumbnail(file_id: int, authorization: Optional[str] = Header(None)) -> Response:
+    from PIL import Image
+
+    identity = _require_auth(authorization)
+    file_path = owned_file_path(identity, file_id)
+    if file_path.suffix.casefold() not in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+        raise HTTPException(status_code=404, detail={"error": "preview_unavailable"})
+    async with _thumbnail_slots:
+        try:
+            thumb = await run_in_threadpool(read_photo_thumbnail, file_path)
+        except (OSError, Image.DecompressionBombError) as exc:
+            raise HTTPException(status_code=404, detail={"error": "preview_unavailable"}) from exc
+    return Response(thumb, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.get("/api/v1/files/{file_id}/content")
+async def get_file_content(
+    file_id: int,
+    request: Request,
+    authorization: Optional[str] = Header(None),
+) -> Response:
+    identity = _require_auth(authorization)
+    file_path = owned_file_path(identity, file_id)
     file_size = file_path.stat().st_size
     range_header = request.headers.get("Range")
 
@@ -1571,7 +1640,7 @@ async def get_admin_overview(
     authorization: Optional[str] = Header(None),
 ) -> AdminOverviewResponse:
     _require_owner(authorization, request=request)
-    disk_usage = shutil.disk_usage(storage.root)
+    disk_usage = measure_backup_drive()
     reserved = int(disk_usage.total * get_disk_reserve_fraction())
 
     node_alloc = get_node_allocation_bytes()
@@ -1613,7 +1682,7 @@ async def set_storage_allocation(
     authorization: Optional[str] = Header(None),
 ) -> AllocationResponse:
     _require_owner(authorization, request=request)
-    disk_usage = shutil.disk_usage(storage.root)
+    disk_usage = measure_backup_drive()
     used_bytes = db.total_storage_used()
 
     if req.allocation_bytes < used_bytes and not req.force:

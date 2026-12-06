@@ -9,6 +9,7 @@ import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -168,7 +169,8 @@ class PiHttpClient(
     suspend fun resolveActiveCandidate(
         candidates: List<String>,
         expectedFingerprint: String? = null,
-        candidateTimeoutMs: Long = 2000
+        candidateTimeoutMs: Long = 2000,
+        serverId: String = ""
     ): Pair<String, ServerInfo>? = withContext(Dispatchers.IO) {
         for (candidateUrl in candidates) {
             try {
@@ -192,7 +194,9 @@ class PiHttpClient(
                             protocolVersion = json.optInt("protocol_version", 1),
                             pairingOpen = json.optBoolean("pairing_open", false)
                         )
-                        return@withContext Pair(candidateUrl, info)
+                        if (serverId.isBlank() || info.id == serverId) {
+                            return@withContext Pair(candidateUrl, info)
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -266,19 +270,19 @@ class PiHttpClient(
                 val bodyStr = resp.body?.string() ?: ""
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(
-                        HttpException(resp.code, "Status check failed: HTTP ${resp.code}")
+                        serverFailure(resp.code, bodyStr, "Could not read vault status")
                     )
                 }
                 val json = JSONObject(bodyStr)
                 val disk = json.getJSONObject("disk")
                 val user = json.getJSONObject("user")
 
-                val total = disk.optLong("total_bytes", disk.optLong("total", 0L))
-                val free = disk.optLong("free_bytes", disk.optLong("free", 0L))
+                val total = if (disk.has("total_bytes")) disk.getLong("total_bytes") else disk.getLong("total")
+                val free = if (disk.has("free_bytes")) disk.getLong("free_bytes") else disk.getLong("free")
                 val reserved = disk.optLong("reserved_bytes", disk.optLong("reserved", 0L))
                 val used = disk.optLong("used_bytes", (total - free).coerceAtLeast(0L))
 
-                val quota = user.optLong("quota_bytes", user.optLong("quota", 0L))
+                val quota = if (user.has("quota_bytes")) user.getLong("quota_bytes") else user.getLong("quota")
                 val uUsed = user.optLong("used_bytes", user.optLong("used", 0L))
                 val uFree = user.optLong("free_bytes", user.optLong("free", 0L))
                 val uCount = user.optInt("file_count", 0)
@@ -428,9 +432,11 @@ class PiHttpClient(
                         if (resumeOffset > 0) {
                             var skipped = 0L
                             while (skipped < resumeOffset) {
-                                val s = input.skip(resumeOffset - skipped)
-                                if (s <= 0) break
-                                skipped += s
+                                val skippedNow = input.skip(resumeOffset - skipped)
+                                if (skippedNow == 0L && input.read() == -1) {
+                                    throw IOException("Source ended before the resume offset")
+                                }
+                                skipped += skippedNow.coerceAtLeast(1L)
                             }
                         }
                         val buffer = ByteArray(256 * 1024)
@@ -462,7 +468,20 @@ class PiHttpClient(
                 .put(requestBody)
                 .build()
 
-            client.newCall(request).execute().use { resp ->
+            val call = client.newCall(request)
+            val response = kotlinx.coroutines.suspendCancellableCoroutine<okhttp3.Response> { continuation ->
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : okhttp3.Callback {
+                    override fun onFailure(call: okhttp3.Call, e: IOException) {
+                        continuation.resumeWith(Result.failure(e))
+                    }
+
+                    override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                        continuation.resume(response) { _, value, _ -> value.close() }
+                    }
+                })
+            }
+            response.use { resp ->
                 val bodyStr = resp.body?.string() ?: ""
                 if (resp.isSuccessful) {
                     return@withContext Result.success(Unit)
@@ -476,12 +495,14 @@ class PiHttpClient(
                             val realOffset = detail?.optLong("offset", 0L) ?: json.optLong("offset", 0L)
                             return@withContext Result.failure(OffsetMismatchException(realOffset, "Offset mismatch"))
                         }
-                    } catch (e: Exception) {
-                        // Ignore
+                    } catch (_: org.json.JSONException) {
+                        // A conflict without a valid offset is handled as an upload error.
                     }
                 }
-                Result.failure(HttpException(resp.code, "Upload failed HTTP ${resp.code}: $bodyStr"))
+                Result.failure(serverFailure(resp.code, bodyStr, "The vault rejected this upload"))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -503,7 +524,7 @@ class PiHttpClient(
             client.newCall(request).execute().use { resp ->
                 val bodyStr = resp.body?.string() ?: ""
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(HttpException(resp.code, "Failed to fetch user profile HTTP ${resp.code}: $bodyStr"))
+                    return@withContext Result.failure(serverFailure(resp.code, bodyStr, "Could not read your vault permissions"))
                 }
                 val json = JSONObject(bodyStr)
                 Result.success(
@@ -515,6 +536,7 @@ class PiHttpClient(
                         usedBytes = json.optLong("used_bytes", 0L),
                         deviceId = json.optString("device_id", ""),
                         deviceName = json.optString("device_name", ""),
+                        deviceRole = json.optString("device_role").takeIf { it.isNotBlank() },
                         availableBytes = json.optLong("available_bytes", 0L),
                         allocationBytes = json.optLong("allocation_bytes", 0L),
                         allocationUsedBytes = json.optLong("allocation_used_bytes", 0L)
@@ -542,7 +564,7 @@ class PiHttpClient(
             client.newCall(request).execute().use { resp ->
                 val bodyStr = resp.body?.string() ?: ""
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(HttpException(resp.code, "Failed to list users HTTP ${resp.code}: $bodyStr"))
+                    return@withContext Result.failure(serverFailure(resp.code, bodyStr, "Could not load vault users"))
                 }
                 val arr = JSONArray(bodyStr)
                 val list = (0 until arr.length()).map { i ->
@@ -580,7 +602,7 @@ class PiHttpClient(
             client.newCall(request).execute().use { resp ->
                 val bodyStr = resp.body?.string() ?: ""
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(HttpException(resp.code, "Failed to create user HTTP ${resp.code}: $bodyStr"))
+                    return@withContext Result.failure(serverFailure(resp.code, bodyStr, "Could not create a vault invite"))
                 }
                 Result.success(JSONObject(bodyStr).toCreateUserResult())
             }
@@ -753,7 +775,7 @@ class PiHttpClient(
             client.newCall(request).execute().use { resp ->
                 val bodyStr = resp.body?.string() ?: ""
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(HttpException(resp.code, "Failed to open pairing HTTP ${resp.code}: $bodyStr"))
+                    return@withContext Result.failure(serverFailure(resp.code, bodyStr, "Could not open the pairing window"))
                 }
                 Result.success(JSONObject(bodyStr).toOpenPairingResult())
             }
@@ -778,12 +800,37 @@ class PiHttpClient(
             client.newCall(request).execute().use { resp ->
                 val bodyStr = resp.body?.string() ?: ""
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(HttpException(resp.code, "Failed to fetch admin overview HTTP ${resp.code}: $bodyStr"))
+                    return@withContext Result.failure(serverFailure(resp.code, bodyStr, "Could not load vault storage"))
                 }
                 Result.success(JSONObject(bodyStr).toAdminOverview())
             }
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    suspend fun listVaultFolders(
+        endpointUrl: String,
+        authToken: String,
+        expectedFingerprint: String?,
+        deviceId: String? = null
+    ): Result<List<VaultFolder>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (client, _) = buildClient(expectedFingerprint)
+            val request = Request.Builder()
+                .url("${endpointUrl.trimEnd('/')}/api/v1/folders".toHttpUrl().newBuilder()
+                    .apply { deviceId?.let { addQueryParameter("device_id", it) } }.build())
+                .header("Authorization", "Bearer $authToken")
+                .build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) throw serverFailure(response.code, body, "Could not load vault folders")
+                val folders = org.json.JSONArray(body)
+                List(folders.length()) { index ->
+                    val folder = folders.getJSONObject(index)
+                    VaultFolder(folder.getString("name"), folder.getInt("item_count"), folder.getLong("cover_file_id"))
+                }
+            }
         }
     }
 
@@ -798,13 +845,13 @@ class PiHttpClient(
     ): Result<List<FileInfo>> = withContext(Dispatchers.IO) {
         try {
             val (client, _) = buildClient(expectedFingerprint)
-            val base = endpointUrl.trimEnd('/')
-            val params = mutableListOf<String>()
-            if (!deviceId.isNullOrEmpty()) params.add("device_id=$deviceId")
-            if (!folder.isNullOrEmpty()) params.add("folder=$folder")
-            if (limit > 0) params.add("limit=$limit")
-            if (offset > 0) params.add("offset=$offset")
-            val url = if (params.isNotEmpty()) "$base/api/v1/files?" + params.joinToString("&") else "$base/api/v1/files"
+            val url = "${endpointUrl.trimEnd('/')}/api/v1/files".toHttpUrl().newBuilder()
+                .apply {
+                    deviceId?.takeIf { it.isNotBlank() }?.let { addQueryParameter("device_id", it) }
+                    folder?.let { addQueryParameter("folder", it) }
+                    addQueryParameter("limit", limit.toString())
+                    addQueryParameter("offset", offset.toString())
+                }.build()
 
             val request = Request.Builder()
                 .url(url)
@@ -815,7 +862,7 @@ class PiHttpClient(
             client.newCall(request).execute().use { resp ->
                 val bodyStr = resp.body?.string() ?: ""
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(HttpException(resp.code, "Failed to list files HTTP ${resp.code}: $bodyStr"))
+                    return@withContext Result.failure(serverFailure(resp.code, bodyStr, "Could not load backed-up files"))
                 }
                 val arr = org.json.JSONArray(bodyStr)
                 val files = (0 until arr.length()).map { i ->
@@ -898,7 +945,12 @@ data class CheckUploadResult(
 
 class OffsetMismatchException(val serverOffset: Long, message: String) : IOException(message)
 
-class HttpException(val code: Int, message: String) : IOException(message)
+class HttpException(val code: Int, message: String, val reason: String? = null) : IOException(message)
+
+private fun serverFailure(code: Int, body: String, fallback: String): HttpException {
+    val reason = runCatching { JSONObject(body).getJSONObject("detail").optString("error") }.getOrNull()
+    return HttpException(code, fallback, reason)
+}
 
 // ---------------------------------------------------------------------------
 // Phase U1 / U1.1 / U2: User profile & Admin models
@@ -913,12 +965,15 @@ data class MeResponse(
     val usedBytes: Long,
     val deviceId: String,
     val deviceName: String,
+    val deviceRole: String? = null,
     val availableBytes: Long = 0L,
     val allocationBytes: Long = 0L,
     val allocationUsedBytes: Long = 0L
 )
 
 /** User file metadata as returned by GET /api/v1/files. */
+data class VaultFolder(val name: String, val itemCount: Int, val coverFileId: Long)
+
 data class FileInfo(
     val id: Long,
     val userId: String,
@@ -1002,7 +1057,9 @@ data class AdminOverview(
     val diskReserved: Long,
     val allocatedQuotaTotal: Long,
     val overAllocated: Boolean,
-    val users: List<UserOverview>
+    val users: List<UserOverview>,
+    val vaultAllocationBytes: Long? = null,
+    val vaultUsedBytes: Long? = null
 )
 
 // ---------------------------------------------------------------------------
@@ -1071,6 +1128,8 @@ internal fun JSONObject.toAdminOverview(): AdminOverview {
         diskReserved = disk.optLong("reserved_bytes", 0L),
         allocatedQuotaTotal = optLong("allocated_quota_total", 0L),
         overAllocated = optBoolean("over_allocated", false),
-        users = users
+        users = users,
+        vaultAllocationBytes = optLong("allocation_bytes", -1L).takeIf { it >= 0 },
+        vaultUsedBytes = optLong("allocation_used_bytes", -1L).takeIf { it >= 0 }
     )
 }

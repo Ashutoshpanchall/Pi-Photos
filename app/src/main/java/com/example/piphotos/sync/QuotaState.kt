@@ -20,7 +20,8 @@ data class QuotaState(
     val errorMessage: String? = null,
     val availableBytes: Long = 0L,
     val allocationBytes: Long = 0L,
-    val allocationUsedBytes: Long = 0L
+    val allocationUsedBytes: Long = 0L,
+    val writableDiskBytes: Long = Long.MAX_VALUE
 ) {
     val isFullOrExceeded: Boolean get() = status is QuotaStatus.Full
     val isBlocked: Boolean get() = status is QuotaStatus.Full || status is QuotaStatus.AccountDisabled || status is QuotaStatus.DeviceRevoked

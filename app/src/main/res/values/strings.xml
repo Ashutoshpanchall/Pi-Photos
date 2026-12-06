@@ -83,7 +83,7 @@
     <string name="section_personal_quota">PERSONAL STORAGE QUOTA</string>
     <string name="quota_used">0 GB used</string>
     <string name="quota_free">Local Device Storage</string>
-    <string name="quota_description">Local device storage partition. Photos are stored privately on this device.</string>
+    <string name="quota_description">Space available to this account on your backup drive.</string>
     <string name="section_people">PEOPLE ON THIS NODE</string>
     <string name="badge_strict_isolation">Strict Isolation</string>
     <string name="user_primary_usage">0 GB (Admin)</string>
@@ -99,8 +99,8 @@
     <string name="pref_appearance">Appearance</string>
     <string name="pref_appearance_light">Light</string>
     <string name="pref_appearance_dark">Dark</string>
-    <string name="pref_pipeline">Low-Power Pipeline</string>
-    <string name="pref_pipeline_val">Active (1 thread)</string>
+    <string name="pref_pipeline">Vault details</string>
+    <string name="pref_pipeline_val">Connection and available storage</string>
     <string name="action_sign_out">Sign Out</string>
     <string name="profile_footer_version">PiPhotos v1.0 · Local-First Gallery</string>
 
@@ -113,4 +113,11 @@
     <string name="cd_play_pause">Play or pause video</string>
     <string name="cd_photo_thumbnail">Photo thumbnail</string>
     <string name="cd_close">Close</string>
+    <string name="pause_backup">Pause backup</string>
+    <string name="resume_backup">Resume backup</string>
+    <string name="backup_queue_title">Backup queue</string>
+    <string name="backup_queue_view">View queue (%1$d)</string>
+    <string name="backup_queue_more">Show %1$d more</string>
+    <string name="backup_queue_collapse">Show less</string>
+    <string name="backup_manage_folders">Manage folders to back up</string>
 </resources>

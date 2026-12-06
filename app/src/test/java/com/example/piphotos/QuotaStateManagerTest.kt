@@ -173,4 +173,15 @@ class QuotaStateManagerTest {
         assertTrue(shareMsg.contains("Home Vault"))
         assertTrue(shareMsg.contains("increase my storage quota"))
     }
+
+    @Test
+    fun backupChecksWholeQueueAgainstQuotaAllocationAndWritableDisk() {
+        val storage = QuotaState(quotaBytes = 900, usedBytes = 100,
+            allocationBytes = 1_000, allocationUsedBytes = 400, writableDiskBytes = 450)
+        assertEquals(null, QuotaStateManager.backupShortfall(storage, 500, 440))
+        assertEquals("Backup drive", QuotaStateManager.backupShortfall(storage, 500, 460)?.limit)
+        assertEquals("Vault allocation", QuotaStateManager.backupShortfall(storage, 700, 440)?.limit)
+        assertEquals("Personal quota", QuotaStateManager.backupShortfall(
+            storage.copy(quotaBytes = 450), 500, 440)?.limit)
+    }
 }

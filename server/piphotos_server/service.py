@@ -23,6 +23,7 @@ def render_systemd_service(
     is_system: bool = False,
     python_bin: Optional[str] = None,
     is_pi_zero: bool = False,
+    source_dir: Optional[Path] = None,
 ) -> str:
     """Render systemd unit file content."""
     py = python_bin or sys.executable
@@ -40,7 +41,7 @@ def render_systemd_service(
         f"ExecStart={exec_start}",
         "Restart=on-failure",
         "RestartSec=5",
-        f'WorkingDirectory="{paths.data_dir}"',
+        f'WorkingDirectory="{source_dir or paths.data_dir}"',
         f'Environment="PIPHOTOS_DATA_DIR={paths.data_dir}"',
         "Environment=PYTHONUNBUFFERED=1",
     ]
@@ -363,7 +364,11 @@ def install_service(paths: ServerPaths, is_system: bool = False, no_firewall: bo
             for w in pi_info["warnings"]:
                 print(f"[Raspberry Pi Warning] {w}", file=sys.stderr)
 
-        unit_content = render_systemd_service(paths, is_system=is_system, is_pi_zero=is_pi_zero)
+        source_dir = Path(__file__).resolve().parents[1]
+        unit_content = render_systemd_service(
+            paths, is_system=is_system, is_pi_zero=is_pi_zero,
+            source_dir=source_dir if not is_system and (source_dir / "run.sh").is_file() else None,
+        )
 
         if is_system:
             unit_path = Path("/etc/systemd/system") / SYSTEMD_NAME
@@ -376,10 +381,14 @@ def install_service(paths: ServerPaths, is_system: bool = False, no_firewall: bo
             unit_dir.mkdir(parents=True, exist_ok=True)
             unit_path = unit_dir / SYSTEMD_NAME
             unit_path.write_text(unit_content, encoding="utf-8")
-            subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
-            subprocess.run(["systemctl", "--user", "enable", SYSTEMD_NAME], check=False)
-            # Enable lingering so user services run without active login session
-            subprocess.run(["loginctl", "enable-linger"], check=False)
+            for command, error in (
+                (["systemctl", "--user", "daemon-reload"], "Could not reload the systemd user service manager."),
+                (["systemctl", "--user", "enable", SYSTEMD_NAME], "Could not enable the PiPhotos service."),
+                (["loginctl", "enable-linger"], "Could not enable startup after logout. Run sudo loginctl enable-linger for your user, then rerun the installer."),
+            ):
+                result = subprocess.run(command, check=False)
+                if result.returncode != 0:
+                    return False, error
             return True, f"Systemd user unit installed at {unit_path} (linger enabled). {fw_msg}".strip()
 
     elif sys.platform == "darwin":

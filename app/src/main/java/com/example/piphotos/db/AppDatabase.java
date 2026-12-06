@@ -9,8 +9,8 @@ import androidx.room.migration.Migration;
 import androidx.sqlite.db.SupportSQLiteDatabase;
 
 @Database(
-    entities = {FavoriteEntity.class, AlbumEntity.class, AlbumItemEntity.class, MediaIndexEntity.class, SyncLedgerEntity.class},
-    version = 4,
+    entities = {FavoriteEntity.class, AlbumEntity.class, AlbumItemEntity.class, MediaIndexEntity.class, SyncLedgerEntity.class, BackupHistoryEntity.class},
+    version = 6,
     exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -19,6 +19,7 @@ public abstract class AppDatabase extends RoomDatabase {
     public abstract AlbumDao albumDao();
     public abstract MediaIndexDao mediaIndexDao();
     public abstract SyncLedgerDao syncLedgerDao();
+    public abstract BackupHistoryDao backupHistoryDao();
 
     public static final Migration MIGRATION_1_2 = new Migration(1, 2) {
         @Override
@@ -72,6 +73,28 @@ public abstract class AppDatabase extends RoomDatabase {
         }
     };
 
+    public static final Migration MIGRATION_4_5 = new Migration(4, 5) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE media_index ADD COLUMN display_name TEXT");
+            database.execSQL("ALTER TABLE sync_ledger ADD COLUMN display_name TEXT");
+            database.execSQL("ALTER TABLE sync_ledger ADD COLUMN folder_name TEXT");
+        }
+    };
+
+    public static final Migration MIGRATION_5_6 = new Migration(5, 6) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("CREATE TABLE IF NOT EXISTS backup_history ("
+                + "destination TEXT NOT NULL, media_id INTEGER NOT NULL, generation INTEGER NOT NULL, "
+                + "outcome TEXT NOT NULL, event_at INTEGER NOT NULL, size INTEGER NOT NULL, "
+                + "display_name TEXT, folder_name TEXT, message TEXT, "
+                + "PRIMARY KEY(destination, media_id, generation, outcome))");
+            database.execSQL("CREATE INDEX IF NOT EXISTS index_backup_history_destination_event_at "
+                + "ON backup_history (destination, event_at)");
+        }
+    };
+
     private static volatile AppDatabase INSTANCE;
 
     public static AppDatabase getInstance(Context context) {
@@ -83,7 +106,7 @@ public abstract class AppDatabase extends RoomDatabase {
                         AppDatabase.class,
                         "piphotos_local.db"
                     )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .addCallback(new Callback() {
                         @Override
                         public void onOpen(@NonNull SupportSQLiteDatabase db) {

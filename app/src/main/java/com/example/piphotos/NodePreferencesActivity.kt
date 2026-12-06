@@ -11,13 +11,18 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.piphotos.databinding.ActivityNodePreferencesBinding
 import com.example.piphotos.net.PiHttpClient
+import com.example.piphotos.sync.ConnectionState
+import com.example.piphotos.sync.ConnectionStateMonitor
 import com.example.piphotos.sync.SyncNodePreferences
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 class NodePreferencesActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityNodePreferencesBinding
+    private var refreshJob: kotlinx.coroutines.Job? = null
+    private val monitor by lazy { ConnectionStateMonitor.getInstance(this) }
     private val httpClient by lazy { PiHttpClient.getInstance(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,7 +82,6 @@ class NodePreferencesActivity : AppCompatActivity() {
         val serverUrl = SyncNodePreferences.getServerUrl(this) ?: ""
         val nodeName = SyncNodePreferences.getNodeName(this) ?: "Storage Node"
         val fingerprint = SyncNodePreferences.getTlsFingerprint(this)
-        val authToken = SyncNodePreferences.getAuthToken(this) ?: ""
 
         binding.tvNodeName.text = nodeName
         binding.tvNodeAddress.text = serverUrl
@@ -88,60 +92,47 @@ class NodePreferencesActivity : AppCompatActivity() {
             ContextCompat.getColor(this, R.color.status_amber)
         )
 
-        lifecycleScope.launch {
-            val startMs = System.currentTimeMillis()
-            val infoResult = httpClient.getInfo(serverUrl, fingerprint)
-            val elapsedMs = System.currentTimeMillis() - startMs
-
-            infoResult.onSuccess { (info, _) ->
-                binding.tvNodeName.text = info.name
-                binding.tvProtocolVersion.text = "v${info.version}"
-                binding.tvNodeStatus.text = "Connected (${elapsedMs} ms)"
-                binding.dotNodeStatus.backgroundTintList = ColorStateList.valueOf(
-                    ContextCompat.getColor(this@NodePreferencesActivity, R.color.status_green)
-                )
-            }.onFailure {
-                binding.tvNodeStatus.text = "Unreachable"
-                binding.dotNodeStatus.backgroundTintList = ColorStateList.valueOf(
-                    ContextCompat.getColor(this@NodePreferencesActivity, R.color.status_red)
-                )
+        refreshJob?.cancel()
+        refreshJob = lifecycleScope.launch {
+            val status = monitor.checkNow()
+            if (!isActive) return@launch
+            val (description, color) = when (monitor.connectionState.value) {
+                ConnectionState.Connected -> "Connected" to R.color.status_green
+                ConnectionState.StorageUnavailable -> "Backup drive unavailable" to R.color.status_amber
+                ConnectionState.ReachableAuthNeeded -> "Pair this phone again" to R.color.status_amber
+                ConnectionState.AccessDenied -> "Access denied" to R.color.status_amber
+                ConnectionState.Checking -> "Connection interrupted" to R.color.status_amber
+                ConnectionState.NotConfigured, is ConnectionState.Unreachable -> "Unreachable" to R.color.status_red
             }
+            binding.tvNodeStatus.text = description
+            binding.dotNodeStatus.backgroundTintList = ColorStateList.valueOf(
+                ContextCompat.getColor(this@NodePreferencesActivity, color)
+            )
 
-            if (authToken.isNotEmpty()) {
-                val statusResult = httpClient.getStatus(serverUrl, authToken, fingerprint)
-                statusResult.onSuccess { status ->
-                    binding.tvDiskTotal.text = formatBytes(status.diskTotal)
-                    binding.tvDiskUsed.text = formatBytes(status.diskUsed)
-                    binding.tvDiskFree.text = formatBytes(status.diskFree)
-                    binding.tvDiskReserved.text = formatBytes(status.diskReserved)
-
-                    binding.tvUserQuota.text = formatBytes(status.userQuota)
-                    binding.tvUserUsed.text = formatBytes(status.userUsed)
-                    binding.tvUserFree.text = formatBytes(status.userFree)
-                    binding.tvUserFiles.text = "${status.userFileCount} items backed up"
-                }.onFailure { err ->
-                    binding.tvDiskTotal.text = "Unavailable"
-                    binding.tvDiskUsed.text = "Unavailable"
-                    binding.tvDiskFree.text = "Unavailable"
-                    binding.tvDiskReserved.text = "Unavailable"
-
-                    binding.tvUserQuota.text = "Unavailable"
-                    binding.tvUserUsed.text = "Unavailable"
-                    binding.tvUserFree.text = "Unavailable"
-                    binding.tvUserFiles.text = "Unavailable"
-                    Toast.makeText(
-                        this@NodePreferencesActivity,
-                        "Failed to fetch status: ${err.message}",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            val address = SyncNodePreferences.getServerUrl(this@NodePreferencesActivity) ?: serverUrl
+            binding.tvNodeAddress.text = address
+            val absent = "Unavailable"
+            binding.tvDiskTotal.text = status?.let { formatBytes(it.diskTotal) } ?: absent
+            binding.tvDiskUsed.text = status?.let { formatBytes(it.diskUsed) } ?: absent
+            binding.tvDiskFree.text = status?.let { formatBytes(it.diskFree) } ?: absent
+            binding.tvDiskReserved.text = status?.let { formatBytes(it.diskReserved) } ?: absent
+            binding.tvUserQuota.text = status?.let {
+                if (it.userQuota == 0L) "No personal limit" else formatBytes(it.userQuota)
+            } ?: absent
+            binding.tvUserUsed.text = status?.let { formatBytes(it.userUsed) } ?: absent
+            binding.tvUserFree.text = status?.let { formatBytes(it.availableBytes) } ?: absent
+            binding.tvUserFiles.text = status?.let { "${it.userFileCount} items backed up" } ?: absent
+            httpClient.getInfo(address, fingerprint).onSuccess { (info, _) ->
+                if (!isActive) return@launch
+                binding.tvNodeName.text = info.name
+                binding.tvProtocolVersion.text = info.version
             }
         }
     }
 
     private fun formatBytes(bytes: Long): String {
         if (bytes <= 0) return "0 B"
-        val units = arrayOf("B", "KB", "MB", "GB", "TB")
+        val units = arrayOf("B", "KiB", "MiB", "GiB", "TiB")
         var size = bytes.toDouble()
         var unitIndex = 0
         while (size >= 1024 && unitIndex < units.size - 1) {

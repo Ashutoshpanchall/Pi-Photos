@@ -73,7 +73,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="5.2 GB of 50.0 GB used"
+            android:text=""
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 

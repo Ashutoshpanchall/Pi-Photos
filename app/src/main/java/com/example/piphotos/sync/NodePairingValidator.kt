@@ -151,21 +151,6 @@ class NodePairingValidator(
         val pairData = pairResult.getOrThrow()
         onStepUpdate(LiveCheckStep.SUBMIT_PAIRING_CODE, LiveCheckStepState.Passed("Device paired successfully"))
 
-        // Fetch caller identity (/me) and cache profile
-        if (context != null) {
-            val meResult = httpClient.getMe(endpointUrl, pairData.token, pinnedFp)
-            meResult.onSuccess { me ->
-                SyncNodePreferences.saveUserProfile(
-                    context = context,
-                    role = me.role,
-                    displayName = me.displayName,
-                    quotaBytes = me.quotaBytes,
-                    usedBytes = me.usedBytes,
-                    deviceName = me.deviceName
-                )
-            }
-        }
-
         // Step 6: Free space check
         onStepUpdate(LiveCheckStep.CHECK_FREE_SPACE, LiveCheckStepState.Running)
         val statusResult = httpClient.getStatus(

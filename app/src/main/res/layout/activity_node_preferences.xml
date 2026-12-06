@@ -203,7 +203,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_alignParentEnd="true"
-                            android:text="v1"
+                            android:text="—"
                             android:textColor="@color/text_primary"
                             android:textSize="13sp" />
                     </RelativeLayout>
@@ -215,9 +215,10 @@
                         android:layout_marginBottom="10dp"
                         android:background="@color/divider_subtle" />
 
-                    <RelativeLayout
+                    <LinearLayout
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content">
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
@@ -228,12 +229,12 @@
                             android:id="@+id/tvCertificateFingerprint"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_alignParentEnd="true"
+                            android:layout_marginTop="4dp"
                             android:text="--"
                             android:fontFamily="monospace"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
-                    </RelativeLayout>
+                    </LinearLayout>
 
                     <View
                         android:layout_width="match_parent"
@@ -282,7 +283,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="20dp"
                     android:layout_marginBottom="8dp"
-                    android:text="STORAGE DRIVE METRICS (REAL-TIME)"
+                    android:text="BACKUP DRIVE"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -380,7 +381,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="System Reserved Space"
+                            android:text="Kept free for the system"
                             android:textColor="@color/text_secondary"
                             android:textSize="13sp" />
                         <TextView
@@ -472,7 +473,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Available Quota"
+                            android:text="Available for backup"
                             android:textColor="@color/text_secondary"
                             android:textSize="13sp" />
                         <TextView

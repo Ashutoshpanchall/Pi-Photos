@@ -11,6 +11,8 @@ import java.security.cert.CertificateException
 
 sealed class SyncError(val message: String, val canRetry: Boolean) {
     data class Unreachable(val msg: String) : SyncError(msg, canRetry = true)
+    data object UploadInProgress : SyncError("Waiting for the vault", canRetry = true)
+    data object StorageUnavailable : SyncError("Reconnect the backup drive.", canRetry = true)
     data class Timeout(val msg: String) : SyncError(msg, canRetry = true)
     data class Auth(val msg: String) : SyncError(msg, canRetry = false)
     data class DiskFull(val msg: String) : SyncError(msg, canRetry = false)
@@ -30,9 +32,16 @@ sealed class SyncError(val message: String, val canRetry: Boolean) {
                 is FileNotFoundException, is SecurityException ->
                     FileUnreadable("Could not read local media file: ${t.localizedMessage}")
                 is HttpException -> {
-                    when (t.code) {
+                    when {
+                        t.reason == "upload_in_progress" -> UploadInProgress
+                        t.reason in setOf("storage_offline", "storage_unavailable") -> StorageUnavailable
+                        t.reason == "quota_exceeded" -> QuotaExceeded("Your storage limit has been reached.")
+                        t.reason == "allocation_full" -> DiskFull("The vault storage limit has been reached.")
+                        t.reason == "disk_full" -> DiskFull("The backup drive is full.")
+                        else -> when (t.code) {
+                        408 -> Timeout("The transfer timed out. Retrying when the vault is available.")
                         401 -> Auth("This device has been removed from the server.")
-                        403 -> Auth("Your account has been turned off by the vault owner.")
+                        403 -> Auth(if (t.reason == "user_disabled") "Your account has been turned off by the vault owner." else "The vault denied this operation.")
                         507 -> {
                             if (t.message?.contains("quota", ignoreCase = true) == true) {
                                 QuotaExceeded("User storage quota exceeded on storage node.")
@@ -41,7 +50,8 @@ sealed class SyncError(val message: String, val canRetry: Boolean) {
                             }
                         }
                         in 500..599 -> ServerError(t.code, "Node internal error (HTTP ${t.code}): ${t.message}")
-                        else -> ServerError(t.code, "Node rejected upload (HTTP ${t.code}): ${t.message}")
+                        else -> ServerError(t.code, "The vault could not accept this file.")
+                        }
                     }
                 }
                 is IOException -> {

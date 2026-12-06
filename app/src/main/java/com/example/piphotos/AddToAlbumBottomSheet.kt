@@ -18,6 +18,7 @@ import com.example.piphotos.db.AlbumsRepository
 import com.example.piphotos.db.RoomAlbum
 import com.example.piphotos.media.LocalMediaIndex
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import com.example.piphotos.media.LiquidGlass
 import kotlinx.coroutines.launch
 
 class AddToAlbumBottomSheet(
@@ -39,6 +40,7 @@ class AddToAlbumBottomSheet(
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        LiquidGlass.apply(view)
 
         binding.btnCreateNewAlbumInSheet.setOnClickListener {
             showCreateNewAlbumDialog()

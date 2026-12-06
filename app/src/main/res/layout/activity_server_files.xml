@@ -71,6 +71,15 @@
         android:textColor="@color/text_secondary"
         android:textSize="13sp" />
 
+    <Button
+        android:id="@+id/btnDeviceFilter"
+        style="?attr/materialButtonOutlinedStyle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:text="All devices"
+        android:visibility="gone" />
+
     <ProgressBar
         android:id="@+id/progressBar"
         style="?android:attr/progressBarStyleHorizontal"
@@ -101,4 +110,12 @@
         android:paddingTop="8dp"
         android:paddingBottom="16dp" />
 
+    <Button
+        android:id="@+id/btnMoreFiles"
+        style="?attr/materialButtonOutlinedStyle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:text="Load more"
+        android:visibility="gone" />
 </LinearLayout>

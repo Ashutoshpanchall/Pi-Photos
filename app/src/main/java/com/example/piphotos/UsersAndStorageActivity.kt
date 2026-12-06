@@ -19,6 +19,7 @@ import com.example.piphotos.net.AdminOverview
 import com.example.piphotos.net.AdminUser
 import com.example.piphotos.net.PiHttpClient
 import com.example.piphotos.sync.SyncNodePreferences
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -49,6 +50,7 @@ class UsersAndStorageActivity : AppCompatActivity() {
             return
         }
 
+        setManagementActions(false)
         binding.btnBack.setOnClickListener {
             finish()
         }
@@ -67,7 +69,6 @@ class UsersAndStorageActivity : AppCompatActivity() {
             openPairingWindow()
         }
 
-        loadOverviewAndUsers()
     }
 
     override fun onResume() {
@@ -75,6 +76,21 @@ class UsersAndStorageActivity : AppCompatActivity() {
         if (SyncNodePreferences.isOwner(this)) {
             loadOverviewAndUsers()
         }
+    }
+
+    private var refreshJob: kotlinx.coroutines.Job? = null
+
+    private fun setManagementActions(enabled: Boolean) {
+        binding.btnAddUser.isEnabled = enabled
+        binding.btnPairAnotherDevice.isEnabled = enabled
+    }
+
+    private fun showManagementRequired() {
+        setManagementActions(false)
+        binding.tvUsersHeader.text = "VAULT USERS"
+        binding.containerUsers.removeAllViews()
+        binding.tvEmptyUsers.text = "This phone can back up files. Use a management device to view users or send invites."
+        binding.tvEmptyUsers.visibility = View.VISIBLE
     }
 
     private fun loadOverviewAndUsers() {
@@ -88,23 +104,67 @@ class UsersAndStorageActivity : AppCompatActivity() {
             return
         }
 
-        lifecycleScope.launch {
+        refreshJob?.cancel()
+        setManagementActions(false)
+        refreshJob = lifecycleScope.launch {
+            val repo = com.example.piphotos.sync.SyncRepository.getInstance(this@UsersAndStorageActivity)
+            val profile = repo.fetchUserProfile().getOrNull()
+            if (!isActive) return@launch
+            if (profile?.deviceRole == "backup" || (profile == null && SyncNodePreferences.getDeviceRole(this@UsersAndStorageActivity) == "backup")) {
+                val status = com.example.piphotos.sync.ConnectionStateMonitor
+                    .getInstance(this@UsersAndStorageActivity).checkNow()
+                if (!isActive) return@launch
+                if (status != null) {
+                    bindOverview(AdminOverview(status.diskTotal, status.diskFree, status.diskReserved,
+                        0L, false, emptyList(), status.allocationBytes.takeIf { it > 0 }, status.allocationUsedBytes))
+                    binding.tvOverviewQuotasSum.text = ""
+                } else {
+                    showStorageUnavailable()
+                }
+                showManagementRequired()
+                return@launch
+            }
+
             // 1. Fetch overview
             val overviewResult = httpClient.getAdminOverview(serverUrl, authToken, fp)
+            if (!isActive) return@launch
             overviewResult.onSuccess { overview ->
                 bindOverview(overview)
-            }.onFailure { err ->
-                Toast.makeText(this@UsersAndStorageActivity, "Failed to load storage overview: ${err.message}", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                showStorageUnavailable()
             }
 
             // 2. Fetch users list
             val usersResult = httpClient.listAdminUsers(serverUrl, authToken, fp)
+            if (!isActive) return@launch
             usersResult.onSuccess { users ->
+                setManagementActions(true)
                 bindUsers(users)
-            }.onFailure { err ->
-                Toast.makeText(this@UsersAndStorageActivity, "Failed to load users: ${err.message}", Toast.LENGTH_SHORT).show()
+            }.onFailure { error ->
+                if (error is com.example.piphotos.net.HttpException && error.reason == "insufficient_device_role") {
+                    showManagementRequired()
+                    return@onFailure
+                }
+                binding.containerUsers.removeAllViews()
+                binding.tvUsersHeader.text = "VAULT USERS"
+                binding.tvEmptyUsers.text = when ((error as? com.example.piphotos.net.HttpException)?.code) {
+                    401 -> "Pair this phone again to view vault users."
+                    403 -> "This phone does not have permission to manage this vault."
+                    else -> "Could not load users. Tap refresh to try again."
+                }
+                binding.tvEmptyUsers.visibility = View.VISIBLE
             }
         }
+    }
+
+    private fun showStorageUnavailable() {
+        binding.tvOverviewFree.text = "Storage unavailable"
+        binding.tvOverviewTotal.text = ""
+        binding.tvOverviewQuotasSum.text = "Tap refresh to try again"
+        binding.tvOverviewReserved.text = ""
+        binding.tvVaultAllocation.visibility = View.GONE
+        binding.pbOverviewStorage.visibility = View.INVISIBLE
+        binding.layoutOverAllocatedBanner.visibility = View.GONE
     }
 
     private fun bindOverview(overview: AdminOverview) {
@@ -113,21 +173,29 @@ class UsersAndStorageActivity : AppCompatActivity() {
         val reservedGb = overview.diskReserved / (1024.0 * 1024.0 * 1024.0)
         val allocatedGb = overview.allocatedQuotaTotal / (1024.0 * 1024.0 * 1024.0)
 
-        binding.tvOverviewFree.text = String.format(Locale.US, "%.1f GB Free", freeGb)
-        binding.tvOverviewTotal.text = String.format(Locale.US, "of %.1f GB", totalGb)
-        binding.tvOverviewQuotasSum.text = String.format(Locale.US, "Allocated Quotas: %.1f GB", allocatedGb)
-        binding.tvOverviewReserved.text = String.format(Locale.US, "Disk Reserve: %.1f GB", reservedGb)
+        binding.tvOverviewFree.text = String.format(Locale.US, "%.1f GiB free", freeGb)
+        binding.tvOverviewTotal.text = String.format(Locale.US, "of %.1f GiB", totalGb)
+        binding.tvOverviewQuotasSum.text = String.format(Locale.US, "Member limits %.1f GiB", allocatedGb)
+        binding.tvOverviewReserved.text = String.format(Locale.US, "System reserve %.1f GiB", reservedGb)
+        val vaultLimit = overview.vaultAllocationBytes
+        val vaultUsed = overview.vaultUsedBytes
+        binding.tvVaultAllocation.visibility = if (vaultLimit != null && vaultUsed != null) View.VISIBLE else View.GONE
+        if (vaultLimit != null && vaultUsed != null) {
+            val gib = 1024.0 * 1024.0 * 1024.0
+            binding.tvVaultAllocation.text = String.format(Locale.US, "PiPhotos uses %.1f of %.1f GiB", vaultUsed / gib, vaultLimit / gib)
+        }
 
         val usedDisk = overview.diskTotal - overview.diskFree
         val pct = if (overview.diskTotal > 0) ((usedDisk.toDouble() / overview.diskTotal.toDouble()) * 100).toInt() else 0
+        binding.pbOverviewStorage.visibility = View.VISIBLE
         binding.pbOverviewStorage.progress = pct
 
         if (overview.overAllocated) {
-            val excessBytes = overview.allocatedQuotaTotal - overview.diskTotal
+            val excessBytes = overview.allocatedQuotaTotal - (overview.vaultAllocationBytes ?: overview.diskTotal)
             val excessGb = maxOf(0.0, excessBytes / (1024.0 * 1024.0 * 1024.0))
             binding.tvOverAllocatedText.text = String.format(
                 Locale.US,
-                "Quotas exceed disk space by %.1f GB. Backups may stop early.",
+                "Member limits exceed the vault budget by %.1f GiB.",
                 excessGb
             )
             binding.layoutOverAllocatedBanner.visibility = View.VISIBLE
@@ -140,12 +208,13 @@ class UsersAndStorageActivity : AppCompatActivity() {
         val container = binding.containerUsers
         container.removeAllViews()
 
+        binding.tvUsersHeader.text = "VAULT USERS (${users.size})"
         if (users.isEmpty()) {
+            binding.tvEmptyUsers.text = "No vault users yet"
             binding.tvEmptyUsers.visibility = View.VISIBLE
             return
         }
         binding.tvEmptyUsers.visibility = View.GONE
-        binding.tvUsersHeader.text = "VAULT USERS (${users.size})"
 
         val inflater = LayoutInflater.from(this)
 
@@ -170,13 +239,13 @@ class UsersAndStorageActivity : AppCompatActivity() {
             // Storage calculation
             val usedGb = user.usedBytes / (1024.0 * 1024.0 * 1024.0)
             if (user.quotaBytes == 0L) {
-                itemBinding.tvStorageUsage.text = String.format(Locale.US, "%.1f GB used (Unlimited)", usedGb)
-                itemBinding.tvUsagePercent.text = "Unlimited"
+                itemBinding.tvStorageUsage.text = String.format(Locale.US, "%.1f GiB used · no personal limit", usedGb)
+                itemBinding.tvUsagePercent.text = ""
                 itemBinding.pbUserStorage.progress = 0
             } else {
                 val quotaGb = user.quotaBytes / (1024.0 * 1024.0 * 1024.0)
                 val pct = ((user.usedBytes.toDouble() / user.quotaBytes.toDouble()) * 100).toInt()
-                itemBinding.tvStorageUsage.text = String.format(Locale.US, "%.1f GB of %.1f GB used", usedGb, quotaGb)
+                itemBinding.tvStorageUsage.text = String.format(Locale.US, "%.1f GB of %.1f GiB used", usedGb, quotaGb)
                 itemBinding.tvUsagePercent.text = "$pct%"
                 itemBinding.pbUserStorage.progress = pct.coerceIn(0, 100)
             }

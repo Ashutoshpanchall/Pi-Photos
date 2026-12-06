@@ -62,7 +62,7 @@ class LocalMediaIndex(private val appContext: Context) {
 
     init {
         lastGeneration = prefs.getLong("last_generation", 0L)
-        lastVersion = prefs.getString("last_version", "") ?: ""
+        lastVersion = prefs.getString("media_index_name_version", "") ?: ""
 
         // Fast cold-start recovery: load from Room cache immediately!
         scope.launch {
@@ -149,7 +149,7 @@ class LocalMediaIndex(private val appContext: Context) {
         db.mediaIndexDao().insertAll(entities)
         prefs.edit()
             .putLong("last_generation", lastGeneration)
-            .putString("last_version", lastVersion)
+            .putString("media_index_name_version", lastVersion)
             .apply()
 
         revision++
@@ -165,7 +165,7 @@ class LocalMediaIndex(private val appContext: Context) {
     suspend fun refreshDelta(): IndexStats = withContext(Dispatchers.IO) {
         mutex.withLock {
             val currentVersion = scanner.getCurrentMediaStoreVersion()
-            if (lastVersion.isNotEmpty() && currentVersion != lastVersion) {
+            if (lastVersion.isEmpty() || currentVersion != lastVersion) {
                 return@withLock doRebuildLocked()
             }
 
@@ -201,7 +201,7 @@ class LocalMediaIndex(private val appContext: Context) {
 
             prefs.edit()
                 .putLong("last_generation", lastGeneration)
-                .putString("last_version", lastVersion)
+                .putString("media_index_name_version", lastVersion)
                 .apply()
 
             val elapsed = SystemClock.elapsedRealtime() - startTime
@@ -323,7 +323,8 @@ fun MediaIndexEntity.toLocalMediaItem(): LocalMediaItem {
         bucketName = bucketName ?: "",
         durationMs = durationMs,
         sizeBytes = sizeBytes,
-        generationModified = generationModified
+        generationModified = generationModified,
+        displayName = displayName
     )
 }
 
@@ -340,6 +341,6 @@ fun LocalMediaItem.toEntity(): MediaIndexEntity {
         sizeBytes,
         durationMs,
         generationModified
-    )
+    ).also { it.displayName = displayName }
 }
 

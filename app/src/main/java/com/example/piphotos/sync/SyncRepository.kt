@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.room.InvalidationTracker
 import com.example.piphotos.BackupPreferences
 import com.example.piphotos.db.AppDatabase
+import com.example.piphotos.db.BackupHistoryEntity
 import com.example.piphotos.db.SyncLedgerEntity
 import com.example.piphotos.db.SyncLedgerSummary
 import com.example.piphotos.media.LocalMediaIndex
@@ -14,6 +15,7 @@ import com.example.piphotos.media.LocalMediaItem
 import com.example.piphotos.net.HttpException
 import com.example.piphotos.net.OffsetMismatchException
 import com.example.piphotos.net.PiHttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,7 +39,9 @@ data class SyncLedgerState(
     val currentFileIndex: Int = 0,
     val speedBytesPerSec: Long = 0L,
     val etaSeconds: Long = -1L,
+    val lastProgressAt: Long = 0L,
     val lastError: String? = null,
+    val backupShortfall: QuotaStateManager.BackupShortfall? = null,
     val skippedCellularCount: Int = 0,
     val skippedCellularExplanation: String? = null
 ) {
@@ -57,6 +61,14 @@ class SyncRepository private constructor(
 ) {
     private val db = AppDatabase.getInstance(context)
     private val ledgerDao = db.syncLedgerDao()
+    private val historyDao = db.backupHistoryDao()
+    private val connection = ConnectionStateMonitor.getInstance(context)
+    private val ledgerPreferences = context.getSharedPreferences("backup_ledger", Context.MODE_PRIVATE)
+
+    private fun ledgerMatchesPairing(): Boolean {
+        val node = SyncNodePreferences.getPairedNode(context) ?: return false
+        return ledgerPreferences.getString("destination", null) == SyncNodePreferences.backupDestinationKey(node)
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _syncState = MutableStateFlow(SyncLedgerState())
@@ -118,6 +130,11 @@ class SyncRepository private constructor(
     }
 
     private fun refreshSummary() {
+        if (!ledgerMatchesPairing()) {
+            _backedUpMediaIds.value = emptySet()
+            updateStateFromSummary(SyncLedgerSummary(0, 0, 0, 0, 0, 0, 0L, 0L))
+            return
+        }
         val summary = ledgerDao.summary
         updateStateFromSummary(summary)
         val doneIds = ledgerDao.doneMediaIds.toSet()
@@ -147,9 +164,26 @@ class SyncRepository private constructor(
             return@withContext SyncOutcome.Success(uploadedCount = 0, skippedCount = 0, skippedCellularCount = 0)
         }
         try {
+            if (isCancelled()) return@withContext SyncOutcome.Cancelled
+            val destination = SyncNodePreferences.backupDestinationKey(pairedNode)
+            val historyDestination = destination.substringBeforeLast('|')
+            val previous = ledgerPreferences.getString("destination", null)
+            val importPrevious = previous != null && previous != ledgerPreferences.getString("history_imported", null)
+            if (importPrevious || previous != destination) {
+                db.runInTransaction {
+                    if (importPrevious) historyDao.importCompletedLedger(previous.substringBeforeLast('|'))
+                    if (previous != destination) ledgerDao.resetForDestination()
+                }
+                ledgerPreferences.edit()
+                    .putString("destination", destination)
+                    .putString("history_imported", destination)
+                    .apply()
+                refreshSummary()
+            }
             _syncState.value = _syncState.value.copy(
                 isSyncing = true,
                 lastError = null,
+                backupShortfall = null,
                 skippedCellularCount = 0,
                 skippedCellularExplanation = null
             )
@@ -158,19 +192,13 @@ class SyncRepository private constructor(
         when (initialQuota.status) {
             is QuotaStatus.AccountDisabled -> {
                 val reason = initialQuota.errorMessage ?: "Your account has been turned off by the vault owner."
-                _syncState.value = _syncState.value.copy(isSyncing = false, lastError = reason)
+                _syncState.value = _syncState.value.copy(lastError = reason)
                 return@withContext SyncOutcome.Interrupted(SyncError.Auth(reason))
             }
             is QuotaStatus.DeviceRevoked -> {
                 val reason = initialQuota.errorMessage ?: "This device has been removed from the server."
-                _syncState.value = _syncState.value.copy(isSyncing = false, lastError = reason)
+                _syncState.value = _syncState.value.copy(lastError = reason)
                 return@withContext SyncOutcome.Interrupted(SyncError.Auth(reason))
-            }
-            is QuotaStatus.Full -> {
-                val reason = initialQuota.errorMessage ?: "Storage limit reached. Backups are paused."
-                ledgerDao.pauseAllActiveForQuota(reason)
-                _syncState.value = _syncState.value.copy(isSyncing = false, lastError = reason)
-                return@withContext SyncOutcome.Interrupted(SyncError.QuotaExceeded(reason))
             }
             else -> { /* proceed with sync */ }
         }
@@ -180,7 +208,6 @@ class SyncRepository private constructor(
             val filteredItems = filterMonitoredItems(allLocalItems)
 
             if (filteredItems.isEmpty()) {
-                _syncState.value = _syncState.value.copy(isSyncing = false)
                 return@withContext SyncOutcome.Success(uploadedCount = 0, skippedCount = 0)
             }
 
@@ -196,32 +223,39 @@ class SyncRepository private constructor(
             val totalLibraryBytes = initialSummary.totalBytes
 
             // Get pending or failed items
-            val pendingItems = ledgerDao.pendingOrFailedItems
+            ledgerDao.recoverInterruptedItems()
+            val isCellular = isCellularNetwork(context)
+            val candidates = ledgerDao.getQueueItems(Int.MAX_VALUE)
+            val deferred = candidates.mapNotNull { mediaItemMap[it.mediaId] }
+                .filter { shouldSkipItemForCellular(it.isVideo, isCellular) }
+            val deferredIds = deferred.mapTo(hashSetOf()) { it.id }
+            val pendingItems = candidates.filter { it.mediaId !in deferredIds }
             val totalItemsToSync = pendingItems.size
 
             if (pendingItems.isEmpty()) {
-                _syncState.value = _syncState.value.copy(isSyncing = false)
-                return@withContext SyncOutcome.Success(uploadedCount = 0, skippedCount = 0)
+                if (deferred.isNotEmpty()) _syncState.value = _syncState.value.copy(
+                    skippedCellularCount = deferred.size,
+                    skippedCellularExplanation = "${deferred.size} items waiting for Wi-Fi"
+                )
+                return@withContext SyncOutcome.Success(uploadedCount = 0, skippedCount = 0, skippedCellularCount = deferred.size)
             }
 
+            var deferredUpload = false
             var uploadedCount = 0
             var skippedCount = 0
-            var skippedCellularCount = 0
-            var skippedCellularPhotos = 0
-            var skippedCellularVideos = 0
+            val skippedCellularCount = deferred.size
+            val skippedCellularVideos = deferred.count { it.isVideo }
+            val skippedCellularPhotos = deferred.size - skippedCellularVideos
             var totalProcessed = 0
             var sessionBytesTransferred = 0L
             val sessionStartTimeMs = System.currentTimeMillis()
-            val isCellular = isCellularNetwork(context)
+            fun activeEndpoint() = SyncNodePreferences.getServerUrl(context) ?: pairedNode.endpointUrl
 
             // 3. Process in batches of 25: lazy hash -> batch check -> upload remaining
             val batches = pendingItems.chunked(25)
 
             for (batch in batches) {
-                if (isCancelled()) {
-                    _syncState.value = _syncState.value.copy(isSyncing = false)
-                    return@withContext SyncOutcome.Cancelled
-                }
+                if (isCancelled()) return@withContext SyncOutcome.Cancelled
 
                 // 3a. Lazy hash unhashed items in this batch
                 for (item in batch) {
@@ -234,7 +268,7 @@ class SyncRepository private constructor(
                             ledgerDao.updateHash(item.mediaId, hash, mediaItem.generationModified, "PENDING")
                             item.sha256 = hash
                         } else {
-                            ledgerDao.markFailed(item.mediaId, "Could not compute file hash", 1)
+                            recordFailure(historyDestination, item.mediaId, "Could not read this file to back it up.", 1)
                         }
                     }
                 }
@@ -243,7 +277,7 @@ class SyncRepository private constructor(
                 val hashesToCheck = batch.mapNotNull { it.sha256 }
                 if (hashesToCheck.isNotEmpty()) {
                     val checkResult = httpClient.checkUpload(
-                        endpointUrl = pairedNode.endpointUrl,
+                        endpointUrl = activeEndpoint(),
                         authToken = pairedNode.authToken,
                         hashes = hashesToCheck,
                         expectedFingerprint = pairedNode.tlsFingerprint.ifEmpty { null }
@@ -254,14 +288,14 @@ class SyncRepository private constructor(
                         for (item in batch) {
                             val hash = item.sha256 ?: continue
                             if (checkData.existing.contains(hash)) {
-                                ledgerDao.markDone(item.mediaId, System.currentTimeMillis())
+                                recordCompletion(historyDestination, item.mediaId, "ALREADY_ON_VAULT")
                                 skippedCount++
                                 totalProcessed++
                                 currentUploadedBytes += item.size
                                 val mediaItem = mediaItemMap[item.mediaId]
                                 val filename = sanitizeFilename(mediaItem?.displayName, mediaItem?.mimeType, mediaItem?.isVideo == true, item.mediaId)
                                 onProgressUpdate(totalProcessed, totalItemsToSync, filename)
-                            } else if (checkData.partial.containsKey(hash)) {
+                            } else {
                                 val offset = checkData.partial[hash] ?: 0L
                                 ledgerDao.updatePartOffset(item.mediaId, offset)
                                 item.partOffset = offset
@@ -269,180 +303,218 @@ class SyncRepository private constructor(
                         }
                     } else {
                         val checkError = checkResult.exceptionOrNull()
-                        Log.w("SyncRepository", "Batch checkUpload failed (proceeding to direct upload): ${checkError?.message}", checkError)
+                        return@withContext SyncOutcome.Interrupted(SyncError.fromThrowable(checkNotNull(checkError)))
                     }
                 }
 
-                // 3c. Upload remaining uncompleted items in this batch
-                for (batchItem in batch) {
-                    if (isCancelled()) {
-                        _syncState.value = _syncState.value.copy(isSyncing = false)
-                        return@withContext SyncOutcome.Cancelled
-                    }
+            }
 
-                    val freshEntity = ledgerDao.getByMediaId(batchItem.mediaId) ?: continue
-                    if (freshEntity.status == "DONE" || freshEntity.sha256.isNullOrEmpty()) {
-                        continue
-                    }
-
-                    val mediaItem = mediaItemMap[freshEntity.mediaId] ?: continue
-
-                    // Check cellular restrictions
-                    if (shouldSkipItemForCellular(mediaItem.isVideo, isCellular)) {
-                        skippedCellularCount++
-                        if (mediaItem.isVideo) skippedCellularVideos++ else skippedCellularPhotos++
-                        continue
-                    }
-
-                    val hash = freshEntity.sha256!!
-
-                    val filename = sanitizeFilename(mediaItem.displayName, mediaItem.mimeType, mediaItem.isVideo, mediaItem.id)
-                    val folder = mediaItem.bucketName.ifEmpty { "Default" }
-                    val dateTakenEpoch = if (mediaItem.dateTakenMs > 0) mediaItem.dateTakenMs / 1000L else mediaItem.dateModifiedSec
-
-                    totalProcessed++
-                    _syncState.value = _syncState.value.copy(
-                        currentFileName = filename,
-                        currentFileIndex = totalProcessed
+            val ready = ledgerDao.getQueueItems(Int.MAX_VALUE).filter { it.mediaId !in deferredIds && !it.sha256.isNullOrBlank() }
+            if (ready.isNotEmpty()) {
+                val capacity = refreshQuotaState(force = true)
+                when {
+                    capacity.isStale || capacity.lastRefreshedAt == 0L -> return@withContext SyncOutcome.Interrupted(
+                        SyncError.Unreachable("Could not verify available backup space.")
                     )
-                    onProgressUpdate(totalProcessed, totalItemsToSync, filename)
+                    capacity.status is QuotaStatus.AccountDisabled || capacity.status is QuotaStatus.DeviceRevoked ->
+                        return@withContext SyncOutcome.Interrupted(SyncError.Auth(capacity.errorMessage ?: "Vault access denied."))
+                }
+                val unique = ready.groupBy { it.sha256 }.values.map { duplicates -> duplicates.maxBy { it.partOffset } }
+                val shortfall = QuotaStateManager.backupShortfall(capacity, unique.sumOf { it.size },
+                    unique.sumOf { (it.size - it.partOffset).coerceAtLeast(0L) })
+                if (shortfall != null) {
+                    val message = "Backup needs ${QuotaStateManager.formatBytes(shortfall.needed)}. ${shortfall.limit} has ${QuotaStateManager.formatBytes(shortfall.available)} available."
+                    ledgerDao.pauseAllActiveForQuota(message)
+                    _syncState.value = _syncState.value.copy(backupShortfall = shortfall, lastError = message)
+                    return@withContext SyncOutcome.Interrupted(SyncError.QuotaExceeded(message))
+                }
+            }
 
-                    // Pre-flight quota check: if free quota < file size remaining, pause immediately
-                    val activeQuota = _quotaState.value
-                    val remainingFileBytes = (freshEntity.size - freshEntity.partOffset).coerceAtLeast(0L)
-                    if (activeQuota.quotaBytes > 0L && activeQuota.freeBytes < remainingFileBytes) {
-                        val pauseMsg = "Pre-flight: insufficient quota (${QuotaStateManager.formatBytes(activeQuota.freeBytes)} free for ${QuotaStateManager.formatBytes(remainingFileBytes)})"
-                        Log.w("SyncRepository", pauseMsg)
-                        ledgerDao.markPausedQuota(freshEntity.mediaId, pauseMsg)
-                        ledgerDao.pauseAllActiveForQuota(pauseMsg)
-                        _syncState.value = _syncState.value.copy(lastError = "Storage limit reached. Backups are paused.")
-                        _quotaState.value = activeQuota.copy(
-                            status = QuotaStatus.Full(
-                                if (activeQuota.quotaBytes > 0) ((activeQuota.usedBytes.toDouble() / activeQuota.quotaBytes.toDouble()) * 100).toInt().coerceAtLeast(100) else 100,
-                                isHardLimit = true
-                            ),
-                            freeBytes = 0L
-                        )
-                        StorageAlertNotificationHelper.notifyIfNeeded(context, _quotaState.value)
-                        return@withContext SyncOutcome.Interrupted(SyncError.QuotaExceeded(pauseMsg))
+            val confirmedThisRun = hashSetOf<String>()
+            for (batchItem in ready) {
+                if (isCancelled()) return@withContext SyncOutcome.Cancelled
+
+                val freshEntity = ledgerDao.getByMediaId(batchItem.mediaId) ?: continue
+                if (freshEntity.status == "DONE" || freshEntity.sha256.isNullOrEmpty()) {
+                    continue
+                }
+
+                val mediaItem = mediaItemMap[freshEntity.mediaId] ?: continue
+
+                val hash = freshEntity.sha256 ?: continue
+                if (hash in confirmedThisRun) {
+                    recordCompletion(historyDestination, freshEntity.mediaId, "ALREADY_ON_VAULT")
+                    skippedCount++
+                    continue
+                }
+
+                val filename = sanitizeFilename(mediaItem.displayName, mediaItem.mimeType, mediaItem.isVideo, mediaItem.id)
+                val folder = mediaItem.bucketName.ifEmpty { "Default" }
+                val dateTakenEpoch = if (mediaItem.dateTakenMs > 0) mediaItem.dateTakenMs / 1000L else mediaItem.dateModifiedSec
+
+                totalProcessed++
+                _syncState.value = _syncState.value.copy(
+                    currentFileName = filename,
+                    currentFileIndex = totalProcessed,
+                    lastProgressAt = 0L,
+                    speedBytesPerSec = 0L,
+                    etaSeconds = -1L
+                )
+                onProgressUpdate(totalProcessed, totalItemsToSync, filename)
+
+                ledgerDao.updateStatus(freshEntity.mediaId, "UPLOADING", null)
+
+                var fileOffset = freshEntity.partOffset
+                var uploadSuccess = false
+                var currentAttempt = freshEntity.attempts
+                var offsetMismatchRetries = 0
+                var lastWriteMs = System.currentTimeMillis()
+                var bytesSinceLastWrite = 0L
+                var lastPersistedOffset = fileOffset
+
+                while (!uploadSuccess && currentAttempt < 5) {
+                    if (isCancelled()) return@withContext SyncOutcome.Cancelled
+
+                    val uploadResult = httpClient.uploadStreaming(
+                        endpointUrl = activeEndpoint(),
+                        authToken = pairedNode.authToken,
+                        sha256 = hash,
+                        deviceId = pairedNode.deviceId,
+                        folder = folder,
+                        filename = filename,
+                        takenEpochSec = dateTakenEpoch,
+                        totalSize = freshEntity.size,
+                        resumeOffset = fileOffset,
+                        contentUri = mediaItem.contentUri,
+                        mimeType = mediaItem.mimeType,
+                        expectedFingerprint = pairedNode.tlsFingerprint.ifEmpty { null },
+                        onBytesSent = { bytesSent ->
+                            if (isCancelled()) throw java.io.InterruptedIOException("Backup interrupted")
+                            sessionBytesTransferred += bytesSent
+                            fileOffset += bytesSent
+                            bytesSinceLastWrite += bytesSent
+
+                            val now = System.currentTimeMillis()
+                            // Throttle Room writes to >=1s or >=4MB, no Room summary queries
+                            if (now - lastWriteMs >= 1000L || bytesSinceLastWrite >= 4 * 1024 * 1024L) {
+                                ledgerDao.updatePartOffset(freshEntity.mediaId, fileOffset)
+                                lastWriteMs = now
+                                bytesSinceLastWrite = 0L
+                                lastPersistedOffset = fileOffset
+
+                                val elapsedSec = ((now - sessionStartTimeMs) / 1000.0).coerceAtLeast(0.5)
+                                val speedBps = (sessionBytesTransferred / elapsedSec).toLong()
+                                val remainingBytes = (totalLibraryBytes - (currentUploadedBytes + sessionBytesTransferred)).coerceAtLeast(0L)
+                                val etaSec = if (speedBps > 1024) remainingBytes / speedBps else -1L
+
+                                _syncState.value = _syncState.value.copy(
+                                    speedBytesPerSec = speedBps,
+                                    etaSeconds = etaSec,
+                                    lastProgressAt = now
+                                )
+                            }
+                        }
+                    )
+
+                    // Flush unwritten offset if loop finished or failed
+                    if (bytesSinceLastWrite > 0L && fileOffset > lastPersistedOffset) {
+                        ledgerDao.updatePartOffset(freshEntity.mediaId, fileOffset)
+                        bytesSinceLastWrite = 0L
+                        lastPersistedOffset = fileOffset
                     }
 
-                    ledgerDao.updateStatus(freshEntity.mediaId, "UPLOADING", null)
-
-                    var fileOffset = freshEntity.partOffset
-                    var uploadSuccess = false
-                    var currentAttempt = freshEntity.attempts
-                    var offsetMismatchRetries = 0
-                    var lastWriteMs = System.currentTimeMillis()
-                    var bytesSinceLastWrite = 0L
-                    var lastPersistedOffset = fileOffset
-
-                    while (!uploadSuccess && currentAttempt < 5) {
-                        if (isCancelled()) return@withContext SyncOutcome.Cancelled
-
-                        val uploadResult = httpClient.uploadStreaming(
-                            endpointUrl = pairedNode.endpointUrl,
-                            authToken = pairedNode.authToken,
-                            sha256 = hash,
-                            deviceId = pairedNode.deviceId,
-                            folder = folder,
-                            filename = filename,
-                            takenEpochSec = dateTakenEpoch,
-                            totalSize = freshEntity.size,
-                            resumeOffset = fileOffset,
-                            contentUri = mediaItem.contentUri,
-                            mimeType = mediaItem.mimeType,
-                            expectedFingerprint = pairedNode.tlsFingerprint.ifEmpty { null },
-                            onBytesSent = { bytesSent ->
-                                sessionBytesTransferred += bytesSent
-                                fileOffset += bytesSent
-                                bytesSinceLastWrite += bytesSent
-
-                                val now = System.currentTimeMillis()
-                                // Throttle Room writes to >=1s or >=4MB, no Room summary queries
-                                if (now - lastWriteMs >= 1000L || bytesSinceLastWrite >= 4 * 1024 * 1024L) {
-                                    ledgerDao.updatePartOffset(freshEntity.mediaId, fileOffset)
-                                    lastWriteMs = now
-                                    bytesSinceLastWrite = 0L
-                                    lastPersistedOffset = fileOffset
-
-                                    val elapsedSec = ((now - sessionStartTimeMs) / 1000.0).coerceAtLeast(0.5)
-                                    val speedBps = (sessionBytesTransferred / elapsedSec).toLong()
-                                    val remainingBytes = (totalLibraryBytes - (currentUploadedBytes + sessionBytesTransferred)).coerceAtLeast(0L)
-                                    val etaSec = if (speedBps > 1024) remainingBytes / speedBps else -1L
-
-                                    _syncState.value = _syncState.value.copy(
-                                        speedBytesPerSec = speedBps,
-                                        etaSeconds = etaSec
-                                    )
-                                }
-                            }
+                    if (uploadResult.isFailure && isCancelled()) return@withContext SyncOutcome.Cancelled
+                    if (uploadResult.isSuccess) {
+                        connection.reportSuccess(pairedNode)
+                        uploadSuccess = true
+                        confirmedThisRun.add(hash)
+                        uploadedCount++
+                        val addedBytes = (freshEntity.size - freshEntity.partOffset).coerceAtLeast(0L)
+                        currentUploadedBytes += addedBytes
+                        SyncNodePreferences.incrementUsedBytes(context, addedBytes)
+                        val currentQuota = _quotaState.value
+                        val newUsed = currentQuota.usedBytes + addedBytes
+                        val newFree = (currentQuota.freeBytes - addedBytes).coerceAtLeast(0L)
+                        _quotaState.value = currentQuota.copy(
+                            usedBytes = newUsed,
+                            freeBytes = newFree,
+                            status = QuotaStateManager.computeStatus(newUsed, currentQuota.quotaBytes)
                         )
-
-                        // Flush unwritten offset if loop finished or failed
-                        if (bytesSinceLastWrite > 0L && fileOffset > lastPersistedOffset) {
-                            ledgerDao.updatePartOffset(freshEntity.mediaId, fileOffset)
-                            bytesSinceLastWrite = 0L
-                            lastPersistedOffset = fileOffset
-                        }
-
-                        if (uploadResult.isSuccess) {
-                            uploadSuccess = true
-                            uploadedCount++
-                            val addedBytes = (freshEntity.size - freshEntity.partOffset).coerceAtLeast(0L)
-                            currentUploadedBytes += addedBytes
-                            SyncNodePreferences.incrementUsedBytes(context, addedBytes)
-                            val currentQuota = _quotaState.value
-                            val newUsed = currentQuota.usedBytes + addedBytes
-                            val newFree = (currentQuota.freeBytes - addedBytes).coerceAtLeast(0L)
-                            _quotaState.value = currentQuota.copy(
-                                usedBytes = newUsed,
-                                freeBytes = newFree,
-                                status = QuotaStateManager.computeStatus(newUsed, currentQuota.quotaBytes)
-                            )
-                            ledgerDao.markDone(freshEntity.mediaId, System.currentTimeMillis())
-                            refreshSummary()
-                        } else {
-                            val ex = uploadResult.exceptionOrNull()!!
-                            if (ex is OffsetMismatchException) {
-                                offsetMismatchRetries++
-                                if (offsetMismatchRetries > 3) {
-                                    val errorMsg = "Offset mismatch limit reached (server offset ${ex.serverOffset})"
-                                    Log.e("SyncRepository", "Capping OffsetMismatchException retries at 3 for mediaId=${freshEntity.mediaId}: $errorMsg")
-                                    ledgerDao.markFailed(freshEntity.mediaId, errorMsg, currentAttempt + 1)
-                                    _syncState.value = _syncState.value.copy(lastError = errorMsg)
-                                    break
-                                }
-                                fileOffset = ex.serverOffset
+                        recordCompletion(historyDestination, freshEntity.mediaId, "UPLOADED")
+                        refreshSummary()
+                    } else {
+                        val ex = checkNotNull(uploadResult.exceptionOrNull())
+                        _syncState.value = _syncState.value.copy(speedBytesPerSec = 0L, etaSeconds = -1L, lastProgressAt = 0L)
+                        if ((ex as? HttpException)?.reason == "upload_in_progress") {
+                            connection.reportSuccess(pairedNode)
+                            delay(1500L * (currentAttempt + 1))
+                            if (isCancelled()) return@withContext SyncOutcome.Cancelled
+                            val confirmation = httpClient.checkUpload(
+                                activeEndpoint(), pairedNode.authToken, listOf(hash),
+                                pairedNode.tlsFingerprint.ifBlank { null }
+                            ).getOrNull()
+                            if (confirmation?.existing?.contains(hash) == true) {
+                                confirmedThisRun.add(hash)
+                                recordCompletion(historyDestination, freshEntity.mediaId, "ALREADY_ON_VAULT")
+                                skippedCount++
+                                refreshSummary()
+                                break
+                            }
+                            confirmation?.let {
+                                fileOffset = it.partial[hash] ?: 0L
                                 ledgerDao.updatePartOffset(freshEntity.mediaId, fileOffset)
                                 lastPersistedOffset = fileOffset
-                                continue
                             }
-
-                            val syncErr = SyncError.fromThrowable(ex)
                             currentAttempt++
-
-                            if (!syncErr.canRetry || currentAttempt >= 5) {
-                                if (syncErr is SyncError.QuotaExceeded || syncErr is SyncError.DiskFull) {
-                                    ledgerDao.markPausedQuota(freshEntity.mediaId, syncErr.message)
-                                    ledgerDao.pauseAllActiveForQuota(syncErr.message)
-                                    _syncState.value = _syncState.value.copy(lastError = syncErr.message)
-                                    _quotaState.value = QuotaStateManager.markError(_quotaState.value, HttpException(507, syncErr.message))
-                                    StorageAlertNotificationHelper.notifyIfNeeded(context, _quotaState.value)
-                                    return@withContext SyncOutcome.Interrupted(syncErr)
-                                } else if (syncErr is SyncError.Auth) {
-                                    val statusCode = if (syncErr.message.contains("disabled", ignoreCase = true)) 403 else 401
-                                    _quotaState.value = QuotaStateManager.markError(_quotaState.value, HttpException(statusCode, syncErr.message))
-                                    ledgerDao.markFailed(freshEntity.mediaId, syncErr.message, currentAttempt)
-                                    _syncState.value = _syncState.value.copy(lastError = syncErr.message)
-                                    return@withContext SyncOutcome.Interrupted(syncErr)
-                                }
-                                ledgerDao.markFailed(freshEntity.mediaId, syncErr.message, currentAttempt)
-                                _syncState.value = _syncState.value.copy(lastError = syncErr.message)
+                            if (currentAttempt >= 3) {
+                                ledgerDao.updateStatus(freshEntity.mediaId, "PENDING", SyncError.UploadInProgress.message)
+                                deferredUpload = true
                                 break
-                            } else {
-                                delay((1L shl currentAttempt) * 500L)
                             }
+                            continue
+                        }
+                        if (ex is OffsetMismatchException) {
+                            offsetMismatchRetries++
+                            if (offsetMismatchRetries > 3) {
+                                val errorMsg = "Could not resume this transfer. Try the file again."
+                                Log.e("SyncRepository", "Capping OffsetMismatchException retries at 3 for mediaId=${freshEntity.mediaId}: $errorMsg")
+                                recordFailure(historyDestination, freshEntity.mediaId, errorMsg, currentAttempt + 1)
+                                _syncState.value = _syncState.value.copy(lastError = errorMsg)
+                                break
+                            }
+                            fileOffset = ex.serverOffset
+                            ledgerDao.updatePartOffset(freshEntity.mediaId, fileOffset)
+                            lastPersistedOffset = fileOffset
+                            continue
+                        }
+
+                        val syncErr = SyncError.fromThrowable(ex)
+                        currentAttempt++
+                        if (syncErr is SyncError.StorageUnavailable) {
+                            ledgerDao.updateStatus(freshEntity.mediaId, "PENDING", syncErr.message)
+                            return@withContext SyncOutcome.Interrupted(syncErr)
+                        }
+
+                        if (!syncErr.canRetry || currentAttempt >= 5) {
+                            if (syncErr is SyncError.QuotaExceeded || syncErr is SyncError.DiskFull) {
+                                ledgerDao.markPausedQuota(freshEntity.mediaId, syncErr.message)
+                                ledgerDao.pauseAllActiveForQuota(syncErr.message)
+                                _syncState.value = _syncState.value.copy(lastError = syncErr.message)
+                                _quotaState.value = QuotaStateManager.markError(_quotaState.value, HttpException(507, syncErr.message))
+                                StorageAlertNotificationHelper.notifyIfNeeded(context, _quotaState.value)
+                                return@withContext SyncOutcome.Interrupted(syncErr)
+                            } else if (syncErr is SyncError.Auth) {
+                                val statusCode = if (syncErr.message.contains("disabled", ignoreCase = true)) 403 else 401
+                                _quotaState.value = QuotaStateManager.markError(_quotaState.value, HttpException(statusCode, syncErr.message))
+                                recordFailure(historyDestination, freshEntity.mediaId, syncErr.message, currentAttempt)
+                                _syncState.value = _syncState.value.copy(lastError = syncErr.message)
+                                return@withContext SyncOutcome.Interrupted(syncErr)
+                            }
+                            recordFailure(historyDestination, freshEntity.mediaId, syncErr.message, currentAttempt)
+                            _syncState.value = _syncState.value.copy(lastError = syncErr.message)
+                            break
+                        } else {
+                            delay((1L shl currentAttempt) * 500L)
                         }
                     }
                 }
@@ -461,7 +533,8 @@ class SyncRepository private constructor(
                         displayName = me.displayName,
                         quotaBytes = me.quotaBytes,
                         usedBytes = me.usedBytes,
-                        deviceName = me.deviceName
+                        deviceName = me.deviceName,
+                        deviceRole = me.deviceRole
                     )
                 }
             }
@@ -480,19 +553,27 @@ class SyncRepository private constructor(
                 skippedCellularCount = skippedCellularCount,
                 skippedCellularExplanation = exp
             )
-            SyncOutcome.Success(uploadedCount, skippedCount, skippedCellularCount)
+            if (deferredUpload) SyncOutcome.Interrupted(SyncError.UploadInProgress)
+            else SyncOutcome.Success(uploadedCount, skippedCount, skippedCellularCount)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val syncErr = SyncError.fromThrowable(e)
             _syncState.value = _syncState.value.copy(lastError = syncErr.message)
             SyncOutcome.Interrupted(syncErr)
         } finally {
-            _syncState.value = _syncState.value.copy(
-                isSyncing = false,
-                currentFileName = null,
-                speedBytesPerSec = 0L,
-                etaSeconds = -1L
-            )
-            syncMutex.unlock()
+            try {
+                ledgerDao.recoverInterruptedItems()
+            } finally {
+                _syncState.value = _syncState.value.copy(
+                    isSyncing = false,
+                    currentFileName = null,
+                    speedBytesPerSec = 0L,
+                    etaSeconds = -1L,
+                    lastProgressAt = 0L
+                )
+                syncMutex.unlock()
+            }
         }
     }
 
@@ -520,43 +601,18 @@ class SyncRepository private constructor(
     }
 
     private fun reconcileLedgerWithMedia(items: List<LocalMediaItem>) {
-        val activeIds = items.map { it.id }
-        // Clean up deleted items from ledger
-        if (activeIds.isNotEmpty()) {
-            ledgerDao.deleteOrphans(activeIds)
-        }
-
+        ledgerDao.deleteOrphans(items.map { it.id })
         for (item in items) {
             val existing = ledgerDao.getByMediaId(item.id)
-            if (existing == null) {
-                ledgerDao.insertOrReplace(
-                    SyncLedgerEntity(
-                        item.id,
-                        item.generationModified,
-                        item.sizeBytes,
-                        null,
-                        "PENDING",
-                        0,
-                        null,
-                        null,
-                        0L
-                    )
-                )
-            } else if (existing.generation != item.generationModified) {
-                // File content modified! Reset hash & status
-                ledgerDao.insertOrReplace(
-                    SyncLedgerEntity(
-                        existing.mediaId,
-                        item.generationModified,
-                        item.sizeBytes,
-                        null,
-                        "PENDING",
-                        0,
-                        null,
-                        null,
-                        0L
-                    )
-                )
+            if (existing == null || existing.generation != item.generationModified) {
+                val entry = SyncLedgerEntity(item.id, item.generationModified, item.sizeBytes,
+                    null, "PENDING", 0, null, null, 0L)
+                entry.displayName = item.displayName
+                entry.folderName = item.bucketName
+                ledgerDao.insertOrReplace(entry)
+            } else if ((item.displayName != null && existing.displayName != item.displayName) ||
+                existing.folderName != item.bucketName) {
+                ledgerDao.setMediaLabel(item.id, item.displayName ?: existing.displayName, item.bucketName)
             }
         }
     }
@@ -608,7 +664,7 @@ class SyncRepository private constructor(
         StorageAlertNotificationHelper.notifyIfNeeded(context, newState)
 
         // Auto-resume check: if storage is no longer full/blocked and paused items exist
-        if (!newState.isBlocked && ledgerDao.getPausedQuotaCount() > 0) {
+        if (!newState.isStale && !newState.isBlocked && ledgerDao.getPausedQuotaCount() > 0) {
             val resumed = ledgerDao.resumeAllPausedQuota()
             if (resumed > 0) {
                 refreshSummary()
@@ -626,29 +682,39 @@ class SyncRepository private constructor(
         }
     }
 
-    suspend fun getQueueItems(limit: Int = 50): List<SyncLedgerEntity> = withContext(Dispatchers.IO) {
-        ledgerDao.getQueueItems(limit)
+    suspend fun getQueuePreview(limit: Int): Pair<List<SyncLedgerEntity>, Int> = withContext(Dispatchers.IO) {
+        if (!ledgerMatchesPairing()) return@withContext emptyList<SyncLedgerEntity>() to 0
+        db.runInTransaction(java.util.concurrent.Callable {
+            ledgerDao.getQueueItems(limit) to ledgerDao.queueCount
+        })
     }
 
-    suspend fun getRecentActivity(limit: Int = 50): List<SyncLedgerEntity> = withContext(Dispatchers.IO) {
-        ledgerDao.getRecentActivity(limit)
-    }
-
-    suspend fun fetchDeviceFolders(): Result<List<com.example.piphotos.net.ServerFolderInfo>> = withContext(Dispatchers.IO) {
-        val isConfigured = SyncNodePreferences.isConfigured(context)
-        if (!isConfigured) {
-            return@withContext Result.failure(IllegalStateException("No node paired"))
+    private fun recordCompletion(destination: String, mediaId: Long, outcome: String) {
+        val now = System.currentTimeMillis()
+        db.runInTransaction {
+            historyDao.record(destination, mediaId, outcome, now, null)
+            ledgerDao.markDone(mediaId, now)
         }
-        val serverUrl = SyncNodePreferences.getServerUrl(context)
-            ?: return@withContext Result.failure(IllegalStateException("No server URL"))
-        val authToken = SyncNodePreferences.getAuthToken(context)
-            ?: return@withContext Result.failure(IllegalStateException("No auth token"))
-        val deviceId = SyncNodePreferences.getDeviceId(context)
-            ?: return@withContext Result.failure(IllegalStateException("No device ID"))
-        val fingerprint = SyncNodePreferences.getTlsFingerprint(context)
+    }
 
-        val res = httpClient.getDeviceFolders(serverUrl, authToken, deviceId, fingerprint)
-        res.map { it.folders }
+    private fun recordFailure(destination: String, mediaId: Long, message: String, attempts: Int) {
+        db.runInTransaction {
+            historyDao.record(destination, mediaId, "FAILED", System.currentTimeMillis(), message)
+            ledgerDao.markFailed(mediaId, message, attempts)
+        }
+    }
+
+    suspend fun getRecentActivity(limit: Int): List<BackupHistoryEntity> = withContext(Dispatchers.IO) {
+        val node = SyncNodePreferences.getPairedNode(context) ?: return@withContext emptyList()
+        val destination = SyncNodePreferences.backupDestinationKey(node).substringBeforeLast('|')
+        db.runInTransaction(java.util.concurrent.Callable {
+            val previous = ledgerPreferences.getString("destination", null)
+            if (previous?.substringBeforeLast('|') == destination &&
+                previous != ledgerPreferences.getString("history_imported", null)) {
+                historyDao.importCompletedLedger(destination)
+            }
+            historyDao.getRecent(destination, limit)
+        })
     }
 
     suspend fun fetchServerStatus(): Result<com.example.piphotos.net.ServerStatus> = withContext(Dispatchers.IO) {
@@ -663,7 +729,8 @@ class SyncRepository private constructor(
         val fingerprint = SyncNodePreferences.getTlsFingerprint(context)
 
         val statusRes = httpClient.getStatus(serverUrl, authToken, fingerprint)
-        if (statusRes.isSuccess) {
+        if (statusRes.isSuccess && SyncNodePreferences.getAuthToken(context) == authToken) {
+            SyncNodePreferences.getPairedNode(context)?.let(connection::reportSuccess)
             fetchUserProfile()
         }
         statusRes
@@ -682,13 +749,15 @@ class SyncRepository private constructor(
 
         val res = httpClient.getMe(serverUrl, authToken, fingerprint)
         res.onSuccess { me ->
+            if (SyncNodePreferences.getAuthToken(context) != authToken) return@onSuccess
             SyncNodePreferences.saveUserProfile(
                 context = context,
                 role = me.role,
                 displayName = me.displayName,
                 quotaBytes = me.quotaBytes,
                 usedBytes = me.usedBytes,
-                deviceName = me.deviceName
+                deviceName = me.deviceName,
+                deviceRole = me.deviceRole
             )
         }
         res
